@@ -2,12 +2,16 @@ import type { BrowserLocalAudioProvider } from '../audio/BrowserLocalAudioProvid
 import { DEFAULT_WAVEFORM_BARS } from '../audio/waveformDecoder';
 import type { AudioFrame, LoopMode, PlaybackState, TrackMetadata } from '../types/audio';
 import type { CameraModeOverride } from '../types/tuning';
+import { isTauriRuntime } from '../desktop/tauriBridge';
 import { renderInputPromptHtml, type ActiveInputKind, type GlyphId } from '../ui/AcGlyphIcons';
 import type { UiSoundEngine } from '../ui/UiSoundEngine';
 
 export interface HudControllerOptions {
   onToggleTuning: () => boolean;
   onCycleCameraMode: (dir: 1 | -1) => void;
+  onImportFiles?: () => void;
+  onImportFolder?: () => void;
+  onToggleFullscreen?: () => void;
   autoHideHud?: boolean;
   uiSound?: UiSoundEngine;
   initialCameraMode?: CameraModeOverride;
@@ -47,6 +51,12 @@ function formatTime(seconds: number): string {
   const secs = whole % 60;
   return `${pad2(minutes)}:${pad2(secs)}`;
 }
+
+const SVG_STATUS_PLAY =
+  '<svg class="sw-track-status-icon" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1.2L8.8 5 2 8.8z"/></svg>';
+
+const SVG_STATUS_PAUSE =
+  '<svg class="sw-track-status-icon" viewBox="0 0 10 10" aria-hidden="true"><rect x="2" y="1.4" width="2.1" height="7.2"/><rect x="5.9" y="1.4" width="2.1" height="7.2"/></svg>';
 
 function createPlaceholderPeaks(count = DEFAULT_WAVEFORM_BARS): Float32Array {
   const arr = new Float32Array(count);
@@ -114,7 +124,10 @@ export class HudController {
 
   private waveformPeaks: Float32Array = createPlaceholderPeaks();
   private lastTrackId: string | null = null;
-  private lastPlaylistKey = '';
+  private lastPlaylistStructureKey = '';
+  private playingIndex = -1;
+  private cursorIndex = -1;
+  private activeInputKind: ActiveInputKind = 'keyboard';
   private lastState: PlaybackState | null = null;
   private lastProgress = -1;
   private lastWaveformDirty = true;
@@ -153,12 +166,12 @@ export class HudController {
 
     const playerTitle = document.createElement('h1');
     playerTitle.className = 'sw-player-title';
-    playerTitle.textContent = '| MUSIC PLAYER |';
+    playerTitle.textContent = 'MUSIC PLAYER';
 
     const filterRow = document.createElement('div');
     filterRow.className = 'sw-filter-row';
     filterRow.innerHTML =
-      '<svg class="sw-filter-icon" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 2.5h11L8.4 7.2v4.1l-2.8-1.4V7.2z"/></svg><span>ALL</span>';
+      '<svg class="sw-filter-icon" viewBox="0 0 12 10" aria-hidden="true"><path d="M1 2h10M1 5h7M1 8h4"/></svg><span>ALL</span>';
     this.trackCountEl = document.createElement('span');
     this.trackCountEl.className = 'sw-track-count';
     this.trackCountEl.textContent = '00 / 00';
@@ -181,7 +194,7 @@ export class HudController {
 
     this.nowTitleEl = document.createElement('h2');
     this.nowTitleEl.className = 'sw-now-title';
-    this.nowTitleEl.textContent = '| NO TRACK LOADED |';
+    this.nowTitleEl.textContent = 'NO TRACK LOADED';
 
     const waveformGroup = document.createElement('div');
     waveformGroup.className = 'sw-waveform-group';
@@ -264,13 +277,11 @@ export class HudController {
     this.camBadgeBtn.type = 'button';
     this.camBadgeBtn.className = 'sw-cam-badge';
     this.camBadgeBtn.dataset.action = 'cam';
-    const camDot = document.createElement('span');
-    camDot.className = 'sw-cam-dot';
     const initCamMode = options.initialCameraMode ?? 'auto';
     this.camBadgeTextEl = document.createElement('span');
     this.camBadgeTextEl.textContent = CAMERA_MODE_BADGES[initCamMode];
     this.camBadgeBtn.classList.toggle('is-locked', initCamMode !== 'auto');
-    this.camBadgeBtn.append(camDot, this.camBadgeTextEl);
+    this.camBadgeBtn.appendChild(this.camBadgeTextEl);
 
     rightMeta.append(volGroup, this.camBadgeBtn);
     modeRow.append(playModeCol, rightMeta);
@@ -291,8 +302,9 @@ export class HudController {
       glyph: GlyphId | null;
       keyboardOnly?: boolean;
     }[] = [
-      { action: 'toggle', key: '[Space]', label: '暂停/播放', glyph: 'confirm' },
-      { action: 'track-step', key: '[↑/↓]', label: '切歌', glyph: 'dpad-ud' },
+      { action: 'toggle', key: '[Space]', label: '暂停/播放', gamepadLabel: '暂停/播放', glyph: 'confirm' },
+      { action: 'track-step', key: '[↑/↓]', label: '选歌', gamepadLabel: '选歌', glyph: 'dpad-ud' },
+      { action: 'confirm-track', key: '[Enter]', label: '播放选中', glyph: null, keyboardOnly: true },
       { action: 'seek-hint', key: '[←/→]', label: '快退/快进', glyph: 'lt-rt' },
       { action: 'loop', key: '[R]', label: '循环模式', glyph: 'action-x' },
       { action: 'shuffle', key: '[S]', label: '随机播放', glyph: 'action-y' },
@@ -380,7 +392,7 @@ export class HudController {
 
   private handleTrackChange(track: TrackMetadata | null): void {
     if (track) {
-      this.nowTitleEl.textContent = `| ${track.title} |`;
+      this.nowTitleEl.textContent = track.title;
       if (track.id !== this.lastTrackId) {
         this.lastTrackId = track.id;
         const cached = this.provider.getWaveformPeaks(track.id);
@@ -389,11 +401,12 @@ export class HudController {
       }
     } else {
       this.lastTrackId = null;
-      this.nowTitleEl.textContent = '| NO TRACK LOADED |';
+      this.nowTitleEl.textContent = 'NO TRACK LOADED';
       this.waveformPeaks = createPlaceholderPeaks();
       this.lastWaveformDirty = true;
     }
     this.renderTracklist();
+    this.updateDynamicHints();
   }
 
   private handleStateChange(state: PlaybackState): void {
@@ -420,6 +433,7 @@ export class HudController {
     }
 
     this.renderTracklist();
+    this.updateDynamicHints();
   }
 
   private updateVolumeUi(volume: number): void {
@@ -436,40 +450,149 @@ export class HudController {
 
   private renderTracklist(): void {
     const tracks = this.provider.getPlaylist();
-    const activeIdx = this.lastState?.trackIndex ?? 0;
-    const key = `${activeIdx}|${tracks.map((t) => `${t.id}:${t.title}`).join(';')}`;
-    if (key === this.lastPlaylistKey) {
-      return;
-    }
-    this.lastPlaylistKey = key;
-    this.tracklistEl.textContent = '';
 
     if (tracks.length === 0) {
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'sw-track-empty';
-      btn.dataset.action = 'load';
-      btn.textContent = 'DROP AUDIO OR [O] IMPORT';
-      li.appendChild(btn);
-      this.tracklistEl.appendChild(li);
+      this.playingIndex = -1;
+      this.cursorIndex = -1;
+    } else {
+      const nextPlaying = clamp(this.lastState?.trackIndex ?? 0, 0, tracks.length - 1);
+      const shouldFollow =
+        this.cursorIndex < 0 ||
+        this.cursorIndex >= tracks.length ||
+        this.cursorIndex === this.playingIndex;
+      this.playingIndex = nextPlaying;
+      if (shouldFollow) {
+        this.cursorIndex = nextPlaying;
+      } else {
+        this.cursorIndex = clamp(this.cursorIndex, 0, tracks.length - 1);
+      }
+    }
+
+    const structureKey = tracks.map((t) => `${t.id}:${t.title}`).join(';');
+    if (structureKey !== this.lastPlaylistStructureKey) {
+      this.lastPlaylistStructureKey = structureKey;
+      this.tracklistEl.textContent = '';
+
+      if (tracks.length === 0) {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sw-track-empty';
+        btn.dataset.action = 'load';
+        btn.textContent = 'DROP AUDIO OR [O] IMPORT';
+        li.appendChild(btn);
+        this.tracklistEl.appendChild(li);
+        return;
+      }
+
+      tracks.forEach((track, idx) => {
+        const li = document.createElement('li');
+        li.className = 'sw-track-item';
+        li.dataset.trackIndex = String(idx);
+
+        const status = document.createElement('span');
+        status.className = 'sw-track-status';
+        status.setAttribute('aria-hidden', 'true');
+
+        const label = document.createElement('span');
+        label.className = 'sw-track-label';
+        label.textContent = track.title;
+
+        li.append(status, label);
+        li.title =
+          track.artist && track.artist !== 'LOCAL AUDIO'
+            ? `${track.artist} — ${track.title}`
+            : track.title;
+        this.tracklistEl.appendChild(li);
+      });
+    }
+
+    this.syncTracklistStates();
+  }
+
+  private syncTracklistStates(): void {
+    const isPlaying = this.lastState?.isPlaying === true;
+    const items = this.tracklistEl.querySelectorAll<HTMLLIElement>('li.sw-track-item');
+    items.forEach((li) => {
+      const idx = Number(li.dataset.trackIndex);
+      const isCursor = idx === this.cursorIndex;
+      const isCurrent = idx === this.playingIndex;
+      li.classList.toggle('is-cursor', isCursor);
+      li.classList.toggle('is-playing', isCurrent);
+      const statusEl = li.querySelector<HTMLSpanElement>('.sw-track-status');
+      if (statusEl) {
+        if (isCurrent) {
+          statusEl.innerHTML = isPlaying ? SVG_STATUS_PLAY : SVG_STATUS_PAUSE;
+        } else if (statusEl.childNodes.length > 0) {
+          statusEl.textContent = '';
+        }
+      }
+    });
+  }
+
+  private scrollCursorIntoView(smooth: boolean): void {
+    if (this.cursorIndex < 0) return;
+    const target = this.tracklistEl.querySelector<HTMLElement>(
+      `li.sw-track-item[data-track-index="${this.cursorIndex}"]`
+    );
+    target?.scrollIntoView({
+      block: 'nearest',
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  }
+
+  private resetCursorToPlaying(scrollSmooth: boolean): void {
+    this.cursorIndex = this.playingIndex;
+    this.syncTracklistStates();
+    this.updateDynamicHints();
+    this.scrollCursorIntoView(scrollSmooth);
+  }
+
+  moveTrackCursor(dir: 1 | -1): void {
+    if (this.disposed || this.tuningOpen || !this.hudVisible) return;
+    this.wakeHud();
+    const tracks = this.provider.getPlaylist();
+    if (tracks.length === 0) return;
+    const base =
+      this.cursorIndex >= 0 && this.cursorIndex < tracks.length
+        ? this.cursorIndex
+        : Math.max(0, this.playingIndex);
+    const next = (base + dir + tracks.length) % tracks.length;
+    if (next === this.cursorIndex) return;
+    this.cursorIndex = next;
+    this.uiSound?.playHover();
+    this.syncTracklistStates();
+    this.scrollCursorIntoView(true);
+    this.updateDynamicHints();
+  }
+
+  confirmTrackCursor(): void {
+    if (this.disposed || this.tuningOpen) return;
+    const tracks = this.provider.getPlaylist();
+    if (tracks.length === 0) return;
+
+    // Never switch to an unseen cursor while HUD is hidden
+    if (!this.hudVisible) {
+      this.uiSound?.playConfirm();
+      void this.provider.togglePlay();
       return;
     }
 
-    tracks.forEach((track, idx) => {
-      const li = document.createElement('li');
-      li.className = idx === activeIdx ? 'sw-track-item is-active' : 'sw-track-item';
-      li.dataset.trackIndex = String(idx);
-      const label = document.createElement('span');
-      label.className = 'sw-track-label';
-      label.textContent = track.title;
-      li.appendChild(label);
-      li.title =
-        track.artist && track.artist !== 'LOCAL AUDIO'
-          ? `${track.artist} — ${track.title}`
-          : track.title;
-      this.tracklistEl.appendChild(li);
-    });
+    this.wakeHud();
+    if (
+      this.cursorIndex >= 0 &&
+      this.cursorIndex < tracks.length &&
+      this.cursorIndex !== this.playingIndex
+    ) {
+      this.uiSound?.playConfirm();
+      this.playingIndex = this.cursorIndex;
+      this.syncTracklistStates();
+      this.updateDynamicHints();
+      void this.provider.selectTrack(this.cursorIndex);
+    } else {
+      this.uiSound?.playConfirm();
+      void this.provider.togglePlay();
+    }
   }
 
   /**
@@ -556,6 +679,7 @@ export class HudController {
   }
 
   setInputIconKind(kind: ActiveInputKind): void {
+    this.activeInputKind = kind;
     const isGamepad = kind !== 'keyboard';
     for (const entry of this.hintEntries) {
       const hidden = Boolean(entry.keyboardOnly && isGamepad);
@@ -570,6 +694,20 @@ export class HudController {
       }
       entry.labelEl.textContent =
         isGamepad && entry.gamepadLabel ? entry.gamepadLabel : entry.keyboardLabel;
+    }
+    this.updateDynamicHints();
+  }
+
+  private updateDynamicHints(): void {
+    const isGamepad = this.activeInputKind !== 'keyboard';
+    const hasTracks = this.provider.getPlaylist().length > 0;
+    const cursorOnOther =
+      hasTracks && this.cursorIndex >= 0 && this.cursorIndex !== this.playingIndex;
+
+    const toggleEntry = this.hintEntries.find((e) => e.action === 'toggle');
+    if (toggleEntry) {
+      toggleEntry.labelEl.textContent =
+        isGamepad && cursorOnOther ? '播放选中' : '暂停/播放';
     }
   }
 
@@ -601,6 +739,10 @@ export class HudController {
     this.tuneHintBtn.classList.toggle('is-active', active);
   }
 
+  setDropOverlayActive(active: boolean): void {
+    this.dropOverlay.classList.toggle('is-active', active);
+  }
+
   private bindEvents(): void {
     const signal = this.abortController.signal;
 
@@ -609,16 +751,19 @@ export class HudController {
     window.addEventListener('mousedown', this.handleUserActivity, { signal, passive: true });
     window.addEventListener('resize', this.handleResize, { signal });
 
-    window.addEventListener('dragenter', this.handleDragEnter, { signal });
-    window.addEventListener('dragover', this.handleDragOver, { signal });
-    window.addEventListener('dragleave', this.handleDragLeave, { signal });
-    window.addEventListener('drop', this.handleDrop, { signal });
+    if (!isTauriRuntime()) {
+      window.addEventListener('dragenter', this.handleDragEnter, { signal });
+      window.addEventListener('dragover', this.handleDragOver, { signal });
+      window.addEventListener('dragleave', this.handleDragLeave, { signal });
+      window.addEventListener('drop', this.handleDrop, { signal });
+    }
 
     window.addEventListener('pointermove', this.handleWindowPointerMove, { signal });
     window.addEventListener('pointerup', this.handleWindowPointerUp, { signal });
     window.addEventListener('pointercancel', this.handleWindowPointerUp, { signal });
 
     this.root.addEventListener('click', this.handleClick, { signal });
+    this.root.addEventListener('contextmenu', this.handleRootContextMenu, { signal });
     this.camBadgeBtn.addEventListener('click', this.handleCamBadgeClick, { signal });
     this.camBadgeBtn.addEventListener('contextmenu', this.handleCamBadgeContextMenu, { signal });
     this.tracklistEl.addEventListener('pointerover', this.handleTrackHover, { signal });
@@ -656,7 +801,7 @@ export class HudController {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const item = target.closest<HTMLElement>('li[data-track-index]');
-    if (item && !item.classList.contains('is-active')) {
+    if (item && !item.classList.contains('is-cursor')) {
       this.uiSound?.playHover();
     }
   };
@@ -678,6 +823,20 @@ export class HudController {
     this.options.onCycleCameraMode(-1);
   };
 
+  private readonly handleRootContextMenu = (event: MouseEvent): void => {
+    if (this.tuningOpen) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const loadBtn = target.closest<HTMLButtonElement>('button[data-action="load"]');
+    if (loadBtn && this.options.onImportFolder) {
+      event.preventDefault();
+      event.stopPropagation();
+      loadBtn.blur();
+      this.uiSound?.playConfirm();
+      this.options.onImportFolder();
+    }
+  };
+
   private readonly handleClick = (event: MouseEvent): void => {
     if (this.tuningOpen) return;
     const target = event.target;
@@ -687,6 +846,10 @@ export class HudController {
     if (trackItem && this.tracklistEl.contains(trackItem)) {
       const idx = Number(trackItem.dataset.trackIndex);
       if (Number.isInteger(idx)) {
+        this.cursorIndex = idx;
+        this.playingIndex = idx;
+        this.syncTracklistStates();
+        this.updateDynamicHints();
         this.uiSound?.playConfirm();
         void this.provider.selectTrack(idx);
       }
@@ -699,12 +862,18 @@ export class HudController {
 
     switch (btn.dataset.action) {
       case 'toggle':
-        this.uiSound?.playConfirm();
-        void this.provider.togglePlay();
+        if (this.activeInputKind !== 'keyboard') {
+          this.confirmTrackCursor();
+        } else {
+          this.uiSound?.playConfirm();
+          void this.provider.togglePlay();
+        }
         break;
       case 'track-step':
-        this.uiSound?.playAdjust();
-        void this.provider.next();
+        this.moveTrackCursor(1);
+        break;
+      case 'confirm-track':
+        this.confirmTrackCursor();
         break;
       case 'seek-hint':
         this.uiSound?.playAdjust();
@@ -720,7 +889,11 @@ export class HudController {
         break;
       case 'load':
         this.uiSound?.playConfirm();
-        this.fileInput.click();
+        if (this.options.onImportFiles) {
+          this.options.onImportFiles();
+        } else {
+          this.fileInput.click();
+        }
         break;
       case 'cam':
         this.uiSound?.playTab();
@@ -748,6 +921,13 @@ export class HudController {
         return;
       }
     }
+    if (event.altKey && event.code === 'Enter') {
+      if (event.repeat) return;
+      event.preventDefault();
+      this.toggleFullscreen();
+      return;
+    }
+
     if (event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
@@ -761,6 +941,15 @@ export class HudController {
         event.preventDefault();
         this.toggleFullscreen();
       }
+      return;
+    }
+
+    if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
+      event.preventDefault();
+      if (!this.hudVisible) {
+        return;
+      }
+      this.moveTrackCursor(event.code === 'ArrowUp' ? -1 : 1);
       return;
     }
 
@@ -780,15 +969,10 @@ export class HudController {
         event.preventDefault();
         void this.provider.togglePlay();
         break;
-      case 'ArrowUp':
+      case 'Enter':
+        if (event.repeat) return;
         event.preventDefault();
-        this.uiSound?.playHover();
-        void this.provider.prev();
-        break;
-      case 'ArrowDown':
-        event.preventDefault();
-        this.uiSound?.playHover();
-        void this.provider.next();
+        this.confirmTrackCursor();
         break;
       case 'ArrowLeft':
         event.preventDefault();
@@ -816,7 +1000,13 @@ export class HudController {
         if (event.repeat) return;
         event.preventDefault();
         this.uiSound?.playConfirm();
-        this.fileInput.click();
+        if (event.shiftKey && this.options.onImportFolder) {
+          this.options.onImportFolder();
+        } else if (this.options.onImportFiles) {
+          this.options.onImportFiles();
+        } else {
+          this.fileInput.click();
+        }
         break;
       case 'KeyH':
         if (event.repeat) return;
@@ -937,6 +1127,7 @@ export class HudController {
     this.hiddenByAuto = false;
     this.applyVisibility();
     if (this.hudVisible) {
+      this.resetCursorToPlaying(false);
       this.lastWaveformDirty = true;
       this.scheduleIdleHide();
     } else {
@@ -945,6 +1136,10 @@ export class HudController {
   }
 
   private toggleFullscreen(): void {
+    if (this.options.onToggleFullscreen) {
+      this.options.onToggleFullscreen();
+      return;
+    }
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {
         // Ignore exit fullscreen error

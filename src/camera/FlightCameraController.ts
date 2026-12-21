@@ -213,6 +213,12 @@ export class FlightCameraController {
   private rsInputX = 0;
   private rsInputY = 0;
 
+  private kickThrustDrive = 0;
+  private kickThrustEnvelope = 0;
+  private rumbleTarget = 0;
+  private rumbleEnvelope = 0;
+  private rumblePhase = 0;
+
   private state: CruiseViewState = 'hero-diagonal';
   private lastModeOverride: CameraModeOverride = 'auto';
   private flightPhase = 0.6;
@@ -486,30 +492,87 @@ export class FlightCameraController {
       driftRollRad * (0.25 + 0.75 * e);
     const smoothedRoll = this.rollSpring.step(targetRollRad, rollSmoothTime, safeDt);
 
+    // 6.5) 丝滑航空引擎共振与持续加力推背 FOV（连续相位，零硬跳/零抽搐）
+    const kickScale = clamp(params.kickCameraImpact, 0, 2.0) * e;
+    if (frame.kickImpulse > 0.01 && kickScale > 0.001) {
+      this.kickThrustDrive = Math.min(1.0, this.kickThrustDrive + frame.kickImpulse * 0.62);
+      this.rumbleTarget = Math.min(1.0, this.rumbleTarget + frame.kickImpulse * 0.85);
+    }
+
+    const thrustDriveDecay = isPlaying ? 0.55 : 0.35;
+    this.kickThrustDrive *= Math.exp(-safeDt / thrustDriveDecay);
+    if (this.kickThrustDrive < 1e-4) {
+      this.kickThrustDrive = 0;
+    }
+    this.rumbleTarget *= Math.exp(-safeDt / 0.32);
+    if (this.rumbleTarget < 1e-4) {
+      this.rumbleTarget = 0;
+    }
+
+    // 柔和起势 Attack 0.21s / 舒缓回落 Release 1.20s，绝不随单拍鼓点抽动
+    const thrustTau = this.kickThrustDrive > this.kickThrustEnvelope ? 0.21 : 1.2;
+    this.kickThrustEnvelope +=
+      (this.kickThrustDrive - this.kickThrustEnvelope) * (1.0 - Math.exp(-safeDt / thrustTau));
+    if (this.kickThrustEnvelope < 1e-4) {
+      this.kickThrustEnvelope = 0;
+    }
+    const kickFovBoost = clamp(this.kickThrustEnvelope * 1.15 * kickScale, 0, 1.85);
+
+    // 机身细腻低频共振包络（Attack 0.045s / Release 0.32s），相位单调连续绝不重置
+    const rumbleTau = this.rumbleTarget > this.rumbleEnvelope ? 0.045 : 0.32;
+    this.rumbleEnvelope +=
+      (this.rumbleTarget - this.rumbleEnvelope) * (1.0 - Math.exp(-safeDt / rumbleTau));
+    if (this.rumbleEnvelope < 1e-4) {
+      this.rumbleEnvelope = 0;
+    }
+    this.rumblePhase += safeDt * 58.0;
+
+    const rumble = clamp(this.rumbleEnvelope * kickScale, 0, 1.6);
+    const p = this.rumblePhase;
+    const rumbleRollRad =
+      (Math.sin(p) * 0.6 + Math.sin(p * 1.73 + 0.8) * 0.4) * 0.15 * DEG_TO_RAD * rumble;
+    const rumblePitchRad =
+      (Math.cos(p * 1.29 + 1.1) * 0.65 + Math.sin(p * 2.11) * 0.35) * 0.055 * DEG_TO_RAD * rumble;
+    const rumbleX = Math.sin(p * 1.17 + 0.4) * 0.028 * rumble;
+    const rumbleY = Math.cos(p * 1.53 + 2.0) * 0.035 * rumble;
+
     this.camera.position.copy(this.smoothedPos);
 
-    // 7) 动态 FOV（弹簧平滑过渡，未播放时保持基准视野）
+    // 7) 动态 FOV（基准能量 + 平滑加力推背流统一经过二阶临界阻尼弹簧）
     const desiredFov =
-      BASE_FOV_DEG + MAX_FOV_BOOST_DEG * params.dynamicFovStrength * clamp(rmsNorm * 1.15, 0, 1) * e;
+      BASE_FOV_DEG +
+      MAX_FOV_BOOST_DEG * params.dynamicFovStrength * clamp(rmsNorm * 1.15, 0, 1) * e +
+      kickFovBoost;
     const nextFov = this.fovSpring.step(desiredFov, 0.55 * smoothness, safeDt);
-    if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+    if (Math.abs(nextFov - this.camera.fov) > 0.005) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
     }
 
     // 无万向节死锁姿态构造
     this.forward.subVectors(this.smoothedLook, this.smoothedPos).normalize();
-    this.bankedUp.copy(this.worldUp).applyAxisAngle(this.forward, smoothedRoll);
+    this.bankedUp.copy(this.worldUp).applyAxisAngle(this.forward, smoothedRoll + rumbleRollRad);
     this.lookMatrix.lookAt(this.smoothedPos, this.smoothedLook, this.bankedUp);
     this.camera.quaternion.setFromRotationMatrix(this.lookMatrix);
 
-    // 8) 手柄右摇杆临时俯仰/偏航/滚转偏移（静息时严格归零，零改动原巡航轨迹）
+    // 极微幅机身共振位移（严格护稳地平线，不污染轨迹弹簧）
+    if (rumble > 0.001) {
+      this.camera.position.x += rumbleX;
+      this.camera.position.y += rumbleY;
+    }
+
+    // 8) 手柄右摇杆临时俯仰/偏航/滚转偏移 + 极微俯仰共振（静息时严格归零）
     const rsSmooth = 0.28 * smoothness;
     const rsYaw = this.rsYawSpring.step(-this.rsInputX * 22.0 * DEG_TO_RAD, rsSmooth, safeDt);
     const rsPitch = this.rsPitchSpring.step(-this.rsInputY * 14.0 * DEG_TO_RAD, rsSmooth, safeDt);
     const rsRoll = this.rsRollSpring.step(-this.rsInputX * 9.0 * DEG_TO_RAD, rsSmooth, safeDt);
-    if (Math.abs(rsYaw) > 1e-4 || Math.abs(rsPitch) > 1e-4 || Math.abs(rsRoll) > 1e-4) {
-      this.lookOffsetEuler.set(rsPitch, rsYaw, rsRoll, 'YXZ');
+    const totalPitchOffset = rsPitch + rumblePitchRad;
+    if (
+      Math.abs(rsYaw) > 1e-4 ||
+      Math.abs(totalPitchOffset) > 1e-4 ||
+      Math.abs(rsRoll) > 1e-4
+    ) {
+      this.lookOffsetEuler.set(totalPitchOffset, rsYaw, rsRoll, 'YXZ');
       this.lookOffsetQuat.setFromEuler(this.lookOffsetEuler);
       this.camera.quaternion.multiply(this.lookOffsetQuat);
     }

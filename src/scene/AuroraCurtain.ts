@@ -52,6 +52,7 @@ export class AuroraCurtain {
         uTexSize: { value: texSize },
         uHeadRow: { value: 0 },
         uTime: { value: 0 },
+        uChoirSwell: { value: 0 },
         uIntensity: { value: 0.55 },
         uFogDensity: { value: 0.003 },
         uBloomThreshold: { value: 0.78 },
@@ -66,13 +67,19 @@ export class AuroraCurtain {
     this.mesh.frustumCulled = false;
   }
 
-  update(elapsedTime: number, headRow: number, params: VisualTuningParams): void {
+  update(
+    elapsedTime: number,
+    headRow: number,
+    choirDrive: number,
+    params: VisualTuningParams
+  ): void {
     this.mesh.visible = params.auroraIntensity > 0.01;
     if (!this.mesh.visible) return;
 
     const u = this.material.uniforms;
     u.uHeadRow.value = headRow;
     u.uTime.value = elapsedTime;
+    u.uChoirSwell.value = choirDrive;
     u.uIntensity.value = params.auroraIntensity;
     u.uFogDensity.value = params.fogDensity;
     u.uBloomThreshold.value = params.bloomThreshold;

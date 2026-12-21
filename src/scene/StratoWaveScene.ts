@@ -122,21 +122,34 @@ export class StratoWaveScene {
   }
 
   render(dt: number, elapsedTime: number, frame: AudioFrame, params: VisualTuningParams): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
+
     // 1) 先推进波浪历史纹理与柱状排高度，确保 CPU 防穿模查询拿到最新高度
-    this.terrain.update(dt, elapsedTime, frame, params, this.pixelRatio);
+    this.terrain.update(safeDt, elapsedTime, frame, params, this.pixelRatio);
 
-    // 2) 更新全息沙盘线框、极光光幕与破风气流丝线（严格各 1 次 Draw Call）
-    this.sandboxFrame.update(params);
-    this.aurora.update(elapsedTime, this.terrain.getHeadRow(), params);
-    this.windStreaks.update(dt, frame, params);
-
-    // 3) 更新导演分镜相机并执行硬性防穿模净空约束
-    this.flightCamera.update(dt, elapsedTime, frame, params, (x, z, r) =>
+    // 2) 更新导演分镜相机并执行硬性防穿模净空约束
+    this.flightCamera.update(safeDt, elapsedTime, frame, params, (x, z, r) =>
       this.terrain.sampleMaxWaveHeightNear(x, z, r, params.peakScale)
     );
     this.terrain.setCameraAltitude(this.camera.position.y);
 
-    // 4) 天空球跟随相机并渲染 HDR Bloom 管线
+    // 3) 更新全息沙盘线框、极光光幕（高音/合唱拉升）与破风气流丝线
+    const choirDrive = Math.max(
+      0,
+      Math.min(1.6, frame.choirSwell * Math.max(0, Math.min(2.0, params.choirSkyBreath)))
+    );
+    this.sandboxFrame.update(params);
+    this.aurora.update(elapsedTime, this.terrain.getHeadRow(), choirDrive, params);
+    this.windStreaks.update(safeDt, frame, params);
+
+    // 4) Bloom 柔和交响呼吸（克制增亮与轻微下探阈值，退潮自动收紧）
+    this.bloomPass.strength = Math.min(1.65, params.bloomStrength + Math.min(0.22, choirDrive * 0.14));
+    this.bloomPass.threshold = Math.max(
+      0.35,
+      params.bloomThreshold - Math.min(0.065, choirDrive * 0.048)
+    );
+
+    // 5) 天空球跟随相机并渲染 HDR Bloom 管线
     this.skyDome.update(this.camera.position, params);
     this.composer.render();
   }

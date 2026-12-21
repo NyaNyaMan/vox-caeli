@@ -2,7 +2,8 @@ import type { AtmospherePreset, ColorPalette, VisualTuningParams } from '../type
 
 export const DEFAULT_PRESET_NAME = 'AC8 Midnight Indigo';
 
-const STORAGE_KEY = 'stratowave.tuning.v11';
+const STORAGE_KEY = 'voxcaeli.tuning.v11';
+const LEGACY_STORAGE_KEY = 'stratowave.tuning.v11';
 
 export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
   {
@@ -32,6 +33,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       flightSpeed: 1.0,
       maxRollDeg: 20.0,
       dynamicFovStrength: 1.0,
+      kickCameraImpact: 1.0,
       cameraSmoothness: 1.15,
       airDrift: 1.0,
       cameraMode: 'auto',
@@ -48,6 +50,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       gridOpacity: 1.0,
       auroraIntensity: 0.45,
       windStreaksIntensity: 0.5,
+      choirSkyBreath: 1.0,
       fogDensity: 0.0034,
       bloomStrength: 0.52,
       bloomThreshold: 0.84,
@@ -93,6 +96,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       flightSpeed: 0.88,
       maxRollDeg: 22.0,
       dynamicFovStrength: 1.1,
+      kickCameraImpact: 1.0,
       cameraSmoothness: 1.35,
       airDrift: 1.2,
       cameraMode: 'auto',
@@ -109,6 +113,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       gridOpacity: 0.95,
       auroraIntensity: 0.85,
       windStreaksIntensity: 0.42,
+      choirSkyBreath: 1.0,
       fogDensity: 0.003,
       bloomStrength: 0.54,
       bloomThreshold: 0.82,
@@ -154,6 +159,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       flightSpeed: 1.28,
       maxRollDeg: 18.0,
       dynamicFovStrength: 1.2,
+      kickCameraImpact: 1.0,
       cameraSmoothness: 0.95,
       airDrift: 1.15,
       cameraMode: 'auto',
@@ -170,6 +176,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       gridOpacity: 1.05,
       auroraIntensity: 0.3,
       windStreaksIntensity: 0.85,
+      choirSkyBreath: 1.0,
       fogDensity: 0.0034,
       bloomStrength: 0.45,
       bloomThreshold: 0.86,
@@ -287,6 +294,7 @@ function sanitizeTuningObject(
     flightSpeed: readNum(src, 'flightSpeed', fb.flightSpeed),
     maxRollDeg: readNum(src, 'maxRollDeg', fb.maxRollDeg),
     dynamicFovStrength: readNum(src, 'dynamicFovStrength', fb.dynamicFovStrength),
+    kickCameraImpact: readNum(src, 'kickCameraImpact', fb.kickCameraImpact),
     cameraSmoothness: readNum(src, 'cameraSmoothness', fb.cameraSmoothness),
     airDrift: readNum(src, 'airDrift', fb.airDrift),
     cameraMode,
@@ -304,6 +312,7 @@ function sanitizeTuningObject(
     gridOpacity: readNum(src, 'gridOpacity', fb.gridOpacity),
     auroraIntensity: readNum(src, 'auroraIntensity', fb.auroraIntensity),
     windStreaksIntensity: readNum(src, 'windStreaksIntensity', fb.windStreaksIntensity),
+    choirSkyBreath: readNum(src, 'choirSkyBreath', fb.choirSkyBreath),
     fogDensity: readNum(src, 'fogDensity', fb.fogDensity),
     bloomStrength: readNum(src, 'bloomStrength', fb.bloomStrength),
     bloomThreshold: readNum(src, 'bloomThreshold', fb.bloomThreshold),
@@ -316,21 +325,42 @@ function sanitizeTuningObject(
   };
 }
 
+export function sanitizeTuningPayload(
+  raw: unknown
+): { presetName: string; params: VisualTuningParams } | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const parsed = raw as { presetName?: unknown; params?: unknown };
+  const rawParams =
+    parsed.params && typeof parsed.params === 'object' ? parsed.params : parsed;
+  const presetName =
+    typeof parsed.presetName === 'string' ? parsed.presetName : DEFAULT_PRESET_NAME;
+  const base = getPresetByName(presetName);
+  return {
+    presetName: base.name,
+    params: sanitizeTuningObject(rawParams, base.params),
+  };
+}
+
 export function loadStoredTuning(): { presetName: string; params: VisualTuningParams } {
   const defaultPreset = getPresetByName(DEFAULT_PRESET_NAME);
   try {
     const rawText = window.localStorage.getItem(STORAGE_KEY);
-    if (!rawText) {
-      return { presetName: defaultPreset.name, params: cloneParams(defaultPreset.params) };
+    if (rawText) {
+      const migrated = sanitizeTuningPayload(JSON.parse(rawText));
+      if (migrated) return migrated;
     }
-    const parsed = JSON.parse(rawText) as { presetName?: unknown; params?: unknown };
-    const presetName =
-      typeof parsed.presetName === 'string' ? parsed.presetName : defaultPreset.name;
-    const base = getPresetByName(presetName);
-    return {
-      presetName: base.name,
-      params: sanitizeTuningObject(parsed.params, base.params),
-    };
+    // 平滑迁移旧键名 stratowave.tuning.v11 → voxcaeli.tuning.v11
+    const legacyText = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyText) {
+      const migrated = sanitizeTuningPayload(JSON.parse(legacyText));
+      if (migrated) {
+        saveStoredTuning(migrated.presetName, migrated.params);
+        return migrated;
+      }
+    }
+    return { presetName: defaultPreset.name, params: cloneParams(defaultPreset.params) };
   } catch {
     return { presetName: defaultPreset.name, params: cloneParams(defaultPreset.params) };
   }
@@ -352,19 +382,7 @@ export function parseTuningJson(
   jsonText: string
 ): { presetName: string; params: VisualTuningParams } | null {
   try {
-    const parsed = JSON.parse(jsonText) as { presetName?: unknown; params?: unknown };
-    if (!parsed || typeof parsed !== 'object') {
-      return null;
-    }
-    const rawParams =
-      parsed.params && typeof parsed.params === 'object' ? parsed.params : parsed;
-    const presetName =
-      typeof parsed.presetName === 'string' ? parsed.presetName : DEFAULT_PRESET_NAME;
-    const base = getPresetByName(presetName);
-    return {
-      presetName: base.name,
-      params: sanitizeTuningObject(rawParams, base.params),
-    };
+    return sanitizeTuningPayload(JSON.parse(jsonText));
   } catch {
     return null;
   }
@@ -384,6 +402,7 @@ export function saveStoredTuning(presetName: string, params: VisualTuningParams)
 export function resetStoredTuning(presetName: string): VisualTuningParams {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // 忽略存储异常
   }

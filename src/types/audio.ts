@@ -12,6 +12,7 @@ export interface TrackMetadata {
   durationSec: number;
   sourceKind: AudioSourceKind;
   uri: string;
+  filePath?: string;
   coverDataUrl?: string;
 }
 
@@ -40,6 +41,10 @@ export interface AudioFrame {
   lowMidRms: number;
   energy: number;
   peak: number;
+  /** 超低频底鼓/定音鼓单发重击瞬态脉冲 (0.0 ~ 1.0，带自适应阈值与冷却门限) */
+  kickImpulse: number;
+  /** 中高频人声/合唱/弦乐高音非对称平滑包络 (0.0 ~ 1.0) */
+  choirSwell: number;
   isPlaying: boolean;
   timestamp: number;
 }

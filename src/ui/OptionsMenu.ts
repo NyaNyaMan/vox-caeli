@@ -24,6 +24,8 @@ import type { UiSoundEngine } from './UiSoundEngine';
 export interface OptionsMenuOptions {
   onChange?: (params: VisualTuningParams) => void;
   onNextShot?: () => void;
+  onToggleFullscreen?: (fullscreen: boolean) => void;
+  initialFullscreen?: boolean;
   initialVisible?: boolean;
 }
 
@@ -231,8 +233,10 @@ function cycleIndex(current: number, len: number, dir: 1 | -1): number {
 export class OptionsMenu {
   private readonly uiSound: UiSoundEngine;
   private readonly onNextShot?: () => void;
+  private readonly onToggleFullscreen?: (fullscreen: boolean) => void;
   private readonly params: VisualTuningParams;
   private presetName: string;
+  private isFullscreen = false;
 
   private readonly root: HTMLDivElement;
   private readonly tabButtons = new Map<TabId, HTMLButtonElement>();
@@ -266,6 +270,7 @@ export class OptionsMenu {
   private rowElements: HTMLDivElement[] = [];
   private rowRefreshers: (() => void)[] = [];
   private toastTimer: number | null = null;
+  private lastWheelMs = 0;
 
   private sliderDrag: {
     hitEl: HTMLElement;
@@ -289,6 +294,8 @@ export class OptionsMenu {
   constructor(parent: HTMLElement, uiSound: UiSoundEngine, options: OptionsMenuOptions = {}) {
     this.uiSound = uiSound;
     this.onNextShot = options.onNextShot;
+    this.onToggleFullscreen = options.onToggleFullscreen;
+    this.isFullscreen = Boolean(options.initialFullscreen);
     if (options.onChange) {
       this.changeListeners.push(options.onChange);
     }
@@ -305,7 +312,7 @@ export class OptionsMenu {
     header.className = 'sw-opt-header';
     const title = document.createElement('h1');
     title.className = 'sw-opt-title';
-    title.textContent = '| OPTIONS |';
+    title.textContent = 'OPTIONS';
     header.appendChild(title);
 
     // Top English Tab Strip
@@ -609,6 +616,16 @@ export class OptionsMenu {
             min: 0.0,
             max: 0.7,
             step: 0.02,
+            decimals: 2,
+          },
+          {
+            kind: 'slider',
+            key: 'choirSkyBreath',
+            label: '高音天幕呼吸',
+            desc: '人声与高音弦乐对远景极光拉升及辉光呼吸的驱动幅度，设为 0 关闭。',
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
             decimals: 2,
           },
         ];
@@ -916,6 +933,16 @@ export class OptionsMenu {
           },
           {
             kind: 'slider',
+            key: 'kickCameraImpact',
+            label: '重击加力冲击',
+            desc: '强鼓点触发的丝滑机身低频共振与加力推背视野微张强度，设为 0 关闭。',
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
+            decimals: 2,
+          },
+          {
+            kind: 'slider',
             key: 'sourceDistance',
             label: '波源视距',
             desc: '调整相机与前沿波源排之间的观察距离。',
@@ -1033,6 +1060,18 @@ export class OptionsMenu {
             },
           },
           { kind: 'group', title: '界面与输入' },
+          {
+            kind: 'selector',
+            label: '显示模式',
+            desc: '切换窗口模式或真全屏模式（亦可按 F11 / Alt+Enter 切换）。',
+            getValue: () => (this.isFullscreen ? 'fullscreen' : 'windowed'),
+            getDisplay: () => (this.isFullscreen ? '全屏' : '窗口'),
+            cycle: () => {
+              const next = !this.isFullscreen;
+              this.isFullscreen = next;
+              this.onToggleFullscreen?.(next);
+            },
+          },
           {
             kind: 'toggle',
             key: 'uiSoundEnabled',
@@ -1171,17 +1210,6 @@ export class OptionsMenu {
           };
           this.updateDraggedSlider(e.clientX);
         });
-        rowEl.addEventListener(
-          'wheel',
-          (e) => {
-            if (this.selectedIndex !== listPos) return;
-            e.preventDefault();
-            const dir = e.deltaY < 0 ? 1 : -1;
-            const mul = e.shiftKey ? 1 : 2;
-            applyVal(Number(this.params[row.key]) + dir * row.step * mul);
-          },
-          { passive: false }
-        );
 
         ctrlEl.append(decBtn, hit, valEl, incBtn);
         refresh();
@@ -1314,8 +1342,9 @@ export class OptionsMenu {
 
       rowEl.addEventListener('pointerenter', () => {
         if (this.openColorKey !== null) return;
+        if (performance.now() - this.lastWheelMs < 140) return;
         if (this.selectedIndex !== listPos) {
-          this.selectListPosition(listPos, true);
+          this.selectListPosition(listPos, true, false);
         }
       });
 
@@ -1340,12 +1369,12 @@ export class OptionsMenu {
     el.classList.toggle('has-bottom-fade', !canUp && canDown);
   }
 
-  private selectListPosition(listPos: number, playSound: boolean): void {
+  private selectListPosition(listPos: number, playSound: boolean, scrollIntoView = false): void {
     if (this.rowElements.length === 0) return;
     const clamped = clamp(listPos, 0, this.rowElements.length - 1);
     if (clamped === this.selectedIndex) return;
     this.selectedIndex = clamped;
-    this.updateSelectionVisuals(true);
+    this.updateSelectionVisuals(scrollIntoView);
     if (playSound) {
       this.uiSound.playHover();
     }
@@ -1681,7 +1710,7 @@ export class OptionsMenu {
       return;
     }
     if (this.rowElements.length === 0) return;
-    this.selectListPosition(cycleIndex(this.selectedIndex, this.rowElements.length, dir), true);
+    this.selectListPosition(cycleIndex(this.selectedIndex, this.rowElements.length, dir), true, true);
   }
 
   adjustSelection(dir: 1 | -1, fine = false): void {
@@ -1745,7 +1774,7 @@ export class OptionsMenu {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `stratowave-config.json`;
+      a.download = `vox-caeli-config.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1795,7 +1824,12 @@ export class OptionsMenu {
     window.addEventListener('pointercancel', this.handlePointerUp, { signal });
     window.addEventListener('resize', this.handleResize, { signal });
     this.listEl.addEventListener('scroll', this.handleScroll, { signal, passive: true });
+    this.listEl.addEventListener('wheel', this.handleListWheel, { signal, passive: true });
   }
+
+  private readonly handleListWheel = (): void => {
+    this.lastWheelMs = performance.now();
+  };
 
   private readonly handleScroll = (): void => {
     this.updateScrollIndicators();
@@ -2017,6 +2051,26 @@ export class OptionsMenu {
 
   getParams(): VisualTuningParams {
     return cloneParams(this.params);
+  }
+
+  getPresetName(): string {
+    return this.presetName;
+  }
+
+  setFullscreenState(fullscreen: boolean): void {
+    this.isFullscreen = fullscreen;
+    if (this.visible && this.activeTab === 'SYSTEM') {
+      this.rowRefreshers.forEach((fn) => fn());
+    }
+  }
+
+  applyExternalTuning(presetName: string, params: VisualTuningParams): void {
+    this.presetName = presetName;
+    Object.assign(this.params, cloneParams(params));
+    if (this.visible) {
+      this.renderActiveTab();
+    }
+    this.emitChange();
   }
 
   onChange(callback: ChangeListener): void {

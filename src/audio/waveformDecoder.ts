@@ -9,13 +9,9 @@ function createFallbackWaveform(barCount: number): Float32Array {
   return out;
 }
 
-/**
- * 异步解码本地音频整曲包络峰值，供 AC8 风格静态柱状波形进度条渲染。
- * 解码失败或被取消时优雅回退为柔和中性包络。
- */
-export async function decodeTrackWaveform(
-  file: File,
-  barCount = DEFAULT_WAVEFORM_BARS,
+async function decodeRawBufferToWaveform(
+  raw: ArrayBuffer,
+  barCount: number,
   signal?: AbortSignal
 ): Promise<Float32Array> {
   if (signal?.aborted) {
@@ -24,11 +20,6 @@ export async function decodeTrackWaveform(
 
   let decodeCtx: AudioContext | null = null;
   try {
-    const raw = await file.arrayBuffer();
-    if (signal?.aborted) {
-      return createFallbackWaveform(barCount);
-    }
-
     const audioWindow = window as unknown as {
       AudioContext?: typeof AudioContext;
       webkitAudioContext?: typeof AudioContext;
@@ -92,5 +83,47 @@ export async function decodeTrackWaveform(
         // 忽略关闭异常
       });
     }
+  }
+}
+
+/**
+ * 异步解码本地 File 整曲包络峰值，供静态柱状波形进度条渲染。
+ */
+export async function decodeTrackWaveform(
+  file: File,
+  barCount = DEFAULT_WAVEFORM_BARS,
+  signal?: AbortSignal
+): Promise<Float32Array> {
+  if (signal?.aborted) {
+    return createFallbackWaveform(barCount);
+  }
+  try {
+    const raw = await file.arrayBuffer();
+    return await decodeRawBufferToWaveform(raw, barCount, signal);
+  } catch {
+    return createFallbackWaveform(barCount);
+  }
+}
+
+/**
+ * 异步通过 assetProtocol 流 URL 拉取并解码整曲包络峰值（零 Base64 IPC）。
+ */
+export async function decodeTrackWaveformFromUri(
+  uri: string,
+  barCount = DEFAULT_WAVEFORM_BARS,
+  signal?: AbortSignal
+): Promise<Float32Array> {
+  if (signal?.aborted) {
+    return createFallbackWaveform(barCount);
+  }
+  try {
+    const resp = await fetch(uri, { signal });
+    if (!resp.ok) {
+      return createFallbackWaveform(barCount);
+    }
+    const raw = await resp.arrayBuffer();
+    return await decodeRawBufferToWaveform(raw, barCount, signal);
+  } catch {
+    return createFallbackWaveform(barCount);
   }
 }

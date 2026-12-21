@@ -7,7 +7,12 @@ import type {
   PlaybackState,
   TrackMetadata
 } from '../types/audio';
-import { DEFAULT_WAVEFORM_BARS, decodeTrackWaveform } from './waveformDecoder';
+import {
+  DEFAULT_WAVEFORM_BARS,
+  decodeTrackWaveform,
+  decodeTrackWaveformFromUri,
+} from './waveformDecoder';
+import { toStreamableUri, type PersistedLibraryState, type ScannedTrack } from '../desktop/tauriBridge';
 
 const SUPPORTED_EXTENSIONS = new Set(['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac']);
 
@@ -243,6 +248,114 @@ export class BrowserLocalAudioProvider implements AudioSourceProvider {
     }
 
     return added;
+  }
+
+  /**
+   * 批量导入 Rust 端扫描并附带真实元数据（lofty）的本地音轨（通过 assetProtocol 流式播放）。
+   */
+  async addNativeTracks(tracks: ScannedTrack[], autoPlay = true): Promise<number> {
+    if (this.disposed || tracks.length === 0) return 0;
+
+    const wasEmpty = this.playlist.length === 0;
+    const existingPaths = new Set(
+      this.playlist.map((t) => t.filePath?.toLowerCase()).filter((p): p is string => Boolean(p))
+    );
+    let added = 0;
+
+    for (const item of tracks) {
+      const normKey = item.path.toLowerCase();
+      if (existingPaths.has(normKey)) continue;
+      existingPaths.add(normKey);
+      this.trackSeq += 1;
+
+      const track: TrackMetadata = {
+        id: `${this.id}-${this.trackSeq}`,
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        durationSec: Number.isFinite(item.durationSec) && item.durationSec > 0 ? item.durationSec : 0,
+        sourceKind: this.kind,
+        uri: toStreamableUri(item.path),
+        filePath: item.path,
+      };
+      this.playlist.push(track);
+      added += 1;
+    }
+
+    if (added > 0 && wasEmpty) {
+      this.trackIndex = 0;
+      this.loadCurrentSource();
+      if (autoPlay) {
+        await this.play();
+      } else {
+        this.emitTrackChange();
+        this.emitState();
+      }
+    } else if (added > 0) {
+      this.emitState();
+      this.emitTrackChange();
+    }
+
+    return added;
+  }
+
+  /**
+   * 启动时从桌面持久化状态恢复歌单、曲目索引、音量与播放模式（不强制自动开播）。
+   */
+  restoreLibrary(
+    tracks: ScannedTrack[],
+    saved: Omit<PersistedLibraryState, 'trackPaths'>
+  ): void {
+    if (this.disposed) return;
+    this.volume = clamp(Number.isFinite(saved.volume) ? saved.volume : 0.8, 0, 1);
+    this.audio.volume = this.volume;
+    this.loopMode =
+      saved.loopMode === 'all' || saved.loopMode === 'one' || saved.loopMode === 'off'
+        ? saved.loopMode
+        : 'all';
+    this.shuffle = Boolean(saved.shuffle);
+    this.syncLegacyPlayMode();
+
+    const existingPaths = new Set<string>();
+    this.playlist.length = 0;
+    for (const item of tracks) {
+      const key = item.path.toLowerCase();
+      if (existingPaths.has(key)) continue;
+      existingPaths.add(key);
+      this.trackSeq += 1;
+      this.playlist.push({
+        id: `${this.id}-${this.trackSeq}`,
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        durationSec: Number.isFinite(item.durationSec) && item.durationSec > 0 ? item.durationSec : 0,
+        sourceKind: this.kind,
+        uri: toStreamableUri(item.path),
+        filePath: item.path,
+      });
+    }
+
+    if (this.playlist.length > 0) {
+      this.trackIndex = clamp(Math.floor(saved.trackIndex || 0), 0, this.playlist.length - 1);
+      this.loadCurrentSource();
+    } else {
+      this.trackIndex = 0;
+      this.emitTrackChange();
+      this.emitState();
+    }
+  }
+
+  getPersistenceSnapshot(): PersistedLibraryState {
+    const trackPaths = this.playlist
+      .map((t) => t.filePath)
+      .filter((p): p is string => typeof p === 'string' && p.length > 0);
+    return {
+      trackPaths,
+      trackIndex: this.playlist.length > 0 ? clamp(this.trackIndex, 0, this.playlist.length - 1) : 0,
+      volume: this.volume,
+      loopMode: this.loopMode,
+      shuffle: this.shuffle,
+    };
   }
 
   getPlaylist(): TrackMetadata[] {
@@ -564,8 +677,6 @@ export class BrowserLocalAudioProvider implements AudioSourceProvider {
     }
 
     const file = this.trackFiles.get(track.id);
-    if (!file) return;
-
     if (this.waveformAbort) {
       this.waveformAbort.abort();
     }
@@ -573,7 +684,11 @@ export class BrowserLocalAudioProvider implements AudioSourceProvider {
     this.waveformAbort = controller;
     const trackId = track.id;
 
-    void decodeTrackWaveform(file, DEFAULT_WAVEFORM_BARS, controller.signal).then((peaks) => {
+    const decodePromise = file
+      ? decodeTrackWaveform(file, DEFAULT_WAVEFORM_BARS, controller.signal)
+      : decodeTrackWaveformFromUri(track.uri, DEFAULT_WAVEFORM_BARS, controller.signal);
+
+    void decodePromise.then((peaks) => {
       if (this.disposed || controller.signal.aborted) return;
       this.waveformCache.set(trackId, peaks);
       const activeTrack = this.playlist[this.trackIndex];

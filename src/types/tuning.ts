@@ -53,6 +53,7 @@ export interface VisualTuningParams {
   flightSpeed: number;
   maxRollDeg: number;
   dynamicFovStrength: number;
+  kickCameraImpact: number;
   cameraSmoothness: number;
   airDrift: number;
   cameraMode: CameraModeOverride;
@@ -73,6 +74,7 @@ export interface VisualTuningParams {
   gridOpacity: number;
   auroraIntensity: number;
   windStreaksIntensity: number;
+  choirSkyBreath: number;
 
   // 大气与后处理
   fogDensity: number;

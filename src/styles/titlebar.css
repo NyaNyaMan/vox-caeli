@@ -1,0 +1,155 @@
+/* AC7/8 Minimalist Frameless Window Chrome (Tauri desktop only)
+ * Transparent 34px drag strip + auto-hiding 1px sharp SVG controls + windowed hairline border.
+ */
+
+.sw-window-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  border: 1px solid rgba(185, 220, 255, 0.14);
+  border-radius: 8px;
+  opacity: 1;
+  transition: opacity 160ms ease-out;
+}
+
+.sw-window-frame.is-maximized,
+.sw-window-frame.is-fullscreen {
+  opacity: 0;
+  border-radius: 0;
+}
+
+.sw-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  z-index: 90;
+  display: flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.sw-titlebar-drag {
+  flex: 1;
+  height: 100%;
+  pointer-events: auto;
+}
+
+.sw-titlebar.is-fullscreen .sw-titlebar-drag {
+  pointer-events: none;
+}
+
+.sw-titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+  background: linear-gradient(
+    270deg,
+    rgba(3, 10, 22, 0.58) 0%,
+    rgba(3, 10, 22, 0.24) 76%,
+    transparent 100%
+  );
+}
+
+.sw-titlebar.is-options-open .sw-titlebar-controls {
+  opacity: 0.34;
+  pointer-events: auto;
+}
+
+.sw-titlebar.is-visible .sw-titlebar-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sw-win-btn {
+  position: relative;
+  appearance: none;
+  width: 42px;
+  height: 34px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: rgba(232, 242, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 120ms ease-out,
+    color 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+.sw-win-btn:hover {
+  background: rgba(215, 236, 255, 0.12);
+  color: #ffffff;
+  box-shadow: inset 0 -1px 0 rgba(215, 236, 255, 0.45);
+}
+
+.sw-win-btn:active {
+  background: rgba(215, 236, 255, 0.2);
+}
+
+.sw-win-btn.is-close:hover {
+  background: rgba(220, 60, 75, 0.85);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.sw-win-btn.is-close:active {
+  background: rgba(190, 44, 58, 0.92);
+}
+
+.sw-win-btn.is-pinned {
+  color: #ffffff;
+}
+
+.sw-win-pin-led {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 10px;
+  height: 1.5px;
+  background: var(--ac-accent-cyan);
+  box-shadow: 0 0 6px rgba(124, 232, 255, 0.85);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+.sw-win-btn.is-pinned .sw-win-pin-led {
+  opacity: 1;
+}
+
+.sw-win-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  pointer-events: none;
+}
+
+/* Frameless desktop top breathing room (+10px, zero squeeze to existing layout) */
+.is-desktop-frameless .sw-left-panel {
+  top: 38px;
+}
+
+.is-desktop-frameless .sw-now-panel {
+  top: 38px;
+}
+
+.is-desktop-frameless .sw-options {
+  padding-top: max(6.5vh, 42px);
+}
