@@ -40,6 +40,7 @@ import { HudController } from './hud/HudController';
 import { StratoWaveScene } from './scene/StratoWaveScene';
 import { sanitizeTuningPayload, saveStoredTuning } from './tuning/presets';
 import type { VisualTuningParams } from './types/tuning';
+import { CursorAutoHideController } from './ui/cursorAutoHide';
 import { DiagnosticsOverlay } from './ui/DiagnosticsOverlay';
 import { ExternalHudController } from './ui/ExternalHudController';
 import { GamepadManager } from './ui/GamepadManager';
@@ -364,6 +365,9 @@ async function bootstrap(): Promise<void> {
     });
   };
 
+  const cursorAutoHide = new CursorAutoHideController();
+  cursorAutoHide.setOptionsOpen(optionsMenu.isVisible());
+
   const hud = new HudController(app, localProvider, {
     onToggleTuning: () => optionsMenu.toggle(),
     onCycleCameraMode: (dir) => {
@@ -373,6 +377,7 @@ async function bootstrap(): Promise<void> {
     },
     onVisibilityChange: (visible) => {
       externalHudRef?.setHudVisible(visible);
+      cursorAutoHide.setHudHidden(!visible);
     },
     onImportFiles: inTauri ? handleImportFiles : undefined,
     onImportFolder: inTauri ? handleImportFolder : undefined,
@@ -495,6 +500,7 @@ async function bootstrap(): Promise<void> {
     hud.setTuningPanelOpen(open);
     externalHud.setOptionsOpen(open);
     windowTitleBar?.setOptionsOpen(open);
+    cursorAutoHide.setOptionsOpen(open);
   });
 
   if (inTauri) {
@@ -722,6 +728,7 @@ async function bootstrap(): Promise<void> {
     unlistenDragDrop?.();
     unlistenSmtc?.();
     unlistenSleep();
+    cursorAutoHide.dispose();
     diagnostics.dispose();
     gamepadManager.dispose();
     windowTitleBar?.dispose();

@@ -92,3 +92,8 @@ body,
 .sw-diag-overlay.is-visible {
   display: block;
 }
+
+html.vox-cursor-hidden,
+html.vox-cursor-hidden * {
+  cursor: none !important;
+}

@@ -230,18 +230,18 @@ export async function smtcSeek(positionMs: number): Promise<boolean> {
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '1.0.0';
+  if (!isTauriRuntime()) return '1.0.1';
   try {
     const ver = await invoke<string>('get_app_version');
-    return typeof ver === 'string' && ver.trim().length > 0 ? ver.trim() : '1.0.0';
+    return typeof ver === 'string' && ver.trim().length > 0 ? ver.trim() : '1.0.1';
   } catch {
-    return '1.0.0';
+    return '1.0.1';
   }
 }
 
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   const fallback: UpdateCheckResult = {
-    currentVersion: '1.0.0',
+    currentVersion: '1.0.1',
     latestVersion: null,
     hasUpdate: false,
     releaseUrl: `${OFFICIAL_REPO_URL}/releases/latest`,
@@ -255,7 +255,7 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       currentVersion:
         typeof res.currentVersion === 'string' && res.currentVersion.trim()
           ? res.currentVersion.trim()
-          : '1.0.0',
+          : '1.0.1',
       latestVersion:
         typeof res.latestVersion === 'string' && res.latestVersion.trim()
           ? res.latestVersion.trim()
