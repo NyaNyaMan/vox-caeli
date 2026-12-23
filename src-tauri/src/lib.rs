@@ -1,16 +1,23 @@
+mod audio_capture;
 mod library;
+mod lyrics;
+mod smtc;
 mod storage;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use audio_capture::{AudioCaptureManager, AudioProcessInfo};
 use library::{scan_paths, ScannedTrack};
+use lyrics::LyricsPayload;
 use serde::Serialize;
+use smtc::{SmtcAction, SmtcManager, SmtcState};
 use storage::{
     load_app_state as read_app_state, load_window_state, save_app_state, save_window_state,
     PersistedAppState, PersistedLibrary, WindowState,
 };
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
 
 struct RuntimeState {
@@ -18,6 +25,8 @@ struct RuntimeState {
     app_state: Mutex<PersistedAppState>,
     window_shown: Arc<AtomicBool>,
     sleeping: AtomicBool,
+    audio_capture: AudioCaptureManager,
+    smtc: SmtcManager,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,7 +96,7 @@ fn apply_windows_dwm_style(window: &tauri::WebviewWindow) {
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let raw_hwnd = hwnd.0 as *mut c_void;
+    let raw_hwnd = hwnd.0;
     let is_edge_to_edge =
         window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false);
     let corner_pref: u32 = if is_edge_to_edge {
@@ -151,6 +160,79 @@ fn show_main_window(app: AppHandle, state: State<'_, RuntimeState>) {
 #[tauri::command]
 fn scan_audio_paths(paths: Vec<String>, app: AppHandle) -> Vec<ScannedTrack> {
     scan_paths(&paths, &app)
+}
+
+#[tauri::command]
+fn list_audio_processes() -> Vec<AudioProcessInfo> {
+    audio_capture::list_audio_processes()
+}
+
+#[tauri::command]
+fn start_audio_capture(
+    mode: String,
+    pid: Option<u32>,
+    channel: Channel<InvokeResponseBody>,
+    state: State<'_, RuntimeState>,
+) -> Result<(), String> {
+    state.audio_capture.start(&mode, pid, channel)
+}
+
+#[tauri::command]
+fn stop_audio_capture(state: State<'_, RuntimeState>) -> Result<(), String> {
+    state.audio_capture.stop();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_smtc_state(state: State<'_, RuntimeState>) -> SmtcState {
+    state.smtc.get_state()
+}
+
+#[tauri::command]
+fn set_smtc_preferred_process(process_name: Option<String>, state: State<'_, RuntimeState>) {
+    state.smtc.set_preferred_process(process_name);
+}
+
+#[tauri::command]
+fn smtc_toggle_play_pause(state: State<'_, RuntimeState>) -> Result<bool, String> {
+    state.smtc.control(SmtcAction::TogglePlayPause)
+}
+
+#[tauri::command]
+fn smtc_next_track(state: State<'_, RuntimeState>) -> Result<bool, String> {
+    state.smtc.control(SmtcAction::Next)
+}
+
+#[tauri::command]
+fn smtc_prev_track(state: State<'_, RuntimeState>) -> Result<bool, String> {
+    state.smtc.control(SmtcAction::Previous)
+}
+
+#[tauri::command]
+fn smtc_seek(position_ms: u64, state: State<'_, RuntimeState>) -> Result<bool, String> {
+    state.smtc.seek(position_ms)
+}
+
+#[tauri::command]
+async fn fetch_synced_lyrics(
+    app: AppHandle,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+    preferred_id: Option<u64>,
+    force_refresh: Option<bool>,
+) -> LyricsPayload {
+    lyrics::fetch_synced_lyrics(
+        &app,
+        title,
+        artist,
+        album,
+        duration_ms,
+        preferred_id,
+        force_refresh.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -293,11 +375,16 @@ pub fn run() {
                 });
             }
 
+            let smtc_manager = SmtcManager::new();
+            smtc_manager.start(handle.clone());
+
             app.manage(RuntimeState {
                 window_state: Mutex::new(ws),
                 app_state: Mutex::new(app_state),
                 window_shown: shown_flag,
                 sleeping: AtomicBool::new(false),
+                audio_capture: AudioCaptureManager::new(),
+                smtc: smtc_manager,
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -320,6 +407,8 @@ pub fn run() {
                             update_sleep_flag(&win_handle, &runtime);
                         }
                         WindowEvent::CloseRequested { .. } => {
+                            runtime.audio_capture.stop();
+                            runtime.smtc.stop();
                             capture_window_geometry(&win_handle, &runtime);
                             if let Ok(ws) = runtime.window_state.lock() {
                                 save_window_state(&app_handle, &ws);
@@ -335,6 +424,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             scan_audio_paths,
+            list_audio_processes,
+            start_audio_capture,
+            stop_audio_capture,
+            get_smtc_state,
+            set_smtc_preferred_process,
+            smtc_toggle_play_pause,
+            smtc_next_track,
+            smtc_prev_track,
+            smtc_seek,
+            fetch_synced_lyrics,
             load_app_state,
             save_tuning_state,
             save_library_state,

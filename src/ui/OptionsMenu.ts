@@ -1,4 +1,5 @@
 import {
+  applyVisualPresetParams,
   ATMOSPHERE_PRESETS,
   cloneParams,
   DEFAULT_PRESET_NAME,
@@ -9,13 +10,21 @@ import {
   saveStoredTuning,
   serializeTuningJson,
 } from '../tuning/presets';
+import {
+  isTauriRuntime,
+  type AudioProcessInfo,
+  type LyricsCandidate,
+} from '../desktop/tauriBridge';
 import type {
+  AudioInputSource,
   CameraModeOverride,
   CamSwitchStyle,
   ColorPalette,
   DatumMode,
   DensityPreset,
+  ExternalLyricStyle,
   InputIconMode,
+  LensFlareMode,
   VisualTuningParams,
 } from '../types/tuning';
 import { renderInputPromptHtml, type ActiveInputKind, type GlyphId } from './AcGlyphIcons';
@@ -25,6 +34,9 @@ export interface OptionsMenuOptions {
   onChange?: (params: VisualTuningParams) => void;
   onNextShot?: () => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
+  onRefreshAudioProcesses?: () => Promise<AudioProcessInfo[]>;
+  onSelectLyricCandidate?: (candidateId: number) => void;
+  onRefreshLyrics?: () => void;
   initialFullscreen?: boolean;
   initialVisible?: boolean;
 }
@@ -56,6 +68,11 @@ type RowDef =
         | 'autoHideHud'
         | 'uiSoundEnabled'
         | 'inputIconMode'
+        | 'audioInputSource'
+        | 'externalProcessName'
+        | 'externalLyricStyle'
+        | 'lyricShowTranslation'
+        | 'lensFlareMode'
       >;
       label: string;
       desc: string;
@@ -67,7 +84,12 @@ type RowDef =
     }
   | {
       kind: 'toggle';
-      key: 'showSpectrumBars' | 'showSandboxFrame' | 'autoHideHud' | 'uiSoundEnabled';
+      key:
+        | 'showSpectrumBars'
+        | 'showSandboxFrame'
+        | 'autoHideHud'
+        | 'uiSoundEnabled'
+        | 'lyricShowTranslation';
       label: string;
       desc: string;
       onLabel?: string;
@@ -138,6 +160,24 @@ const INPUT_ICON_LIST: readonly { value: InputIconMode; label: string }[] = [
   { value: 'xbox', label: 'Xbox' },
   { value: 'playstation', label: 'PlayStation' },
   { value: 'keyboard', label: '键鼠' },
+];
+
+const AUDIO_SOURCE_LIST: readonly { value: AudioInputSource; label: string }[] = [
+  { value: 'local', label: '本地曲库' },
+  { value: 'system', label: '系统音频捕获' },
+  { value: 'process', label: '指定进程捕获' },
+];
+
+const LYRIC_STYLE_LIST: readonly { value: ExternalLyricStyle; label: string }[] = [
+  { value: 'cinema-focus', label: '电影移焦' },
+  { value: 'hud-horizon', label: '风挡平显' },
+  { value: 'off', label: '关闭' },
+];
+
+const LENS_FLARE_LIST: readonly { value: LensFlareMode; label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'subtle', label: '克制' },
+  { value: 'cinematic', label: '电影级' },
 ];
 
 const PRESET_DISPLAY_NAMES: Record<string, string> = {
@@ -234,9 +274,15 @@ export class OptionsMenu {
   private readonly uiSound: UiSoundEngine;
   private readonly onNextShot?: () => void;
   private readonly onToggleFullscreen?: (fullscreen: boolean) => void;
+  private readonly onRefreshAudioProcesses?: () => Promise<AudioProcessInfo[]>;
+  private readonly onSelectLyricCandidate?: (candidateId: number) => void;
+  private readonly onRefreshLyrics?: () => void;
   private readonly params: VisualTuningParams;
   private presetName: string;
   private isFullscreen = false;
+  private audioProcesses: AudioProcessInfo[] = [];
+  private lyricCandidates: LyricsCandidate[] = [];
+  private selectedLyricCandidateId: number | null = null;
 
   private readonly root: HTMLDivElement;
   private readonly tabButtons = new Map<TabId, HTMLButtonElement>();
@@ -295,6 +341,9 @@ export class OptionsMenu {
     this.uiSound = uiSound;
     this.onNextShot = options.onNextShot;
     this.onToggleFullscreen = options.onToggleFullscreen;
+    this.onRefreshAudioProcesses = options.onRefreshAudioProcesses;
+    this.onSelectLyricCandidate = options.onSelectLyricCandidate;
+    this.onRefreshLyrics = options.onRefreshLyrics;
     this.isFullscreen = Boolean(options.initialFullscreen);
     if (options.onChange) {
       this.changeListeners.push(options.onChange);
@@ -619,6 +668,22 @@ export class OptionsMenu {
             decimals: 2,
           },
           {
+            kind: 'selector',
+            label: '镜头炫光',
+            desc: '变形宽银幕水平拉丝与镀膜色散鬼影（关闭时零渲染开销）。',
+            resetKey: 'lensFlareMode',
+            getValue: () => this.params.lensFlareMode,
+            getDisplay: () =>
+              LENS_FLARE_LIST.find((o) => o.value === this.params.lensFlareMode)?.label ?? '克制',
+            cycle: (dir) => {
+              const idx = LENS_FLARE_LIST.findIndex(
+                (o) => o.value === this.params.lensFlareMode
+              );
+              this.params.lensFlareMode =
+                LENS_FLARE_LIST[cycleIndex(idx, LENS_FLARE_LIST.length, dir)].value;
+            },
+          },
+          {
             kind: 'slider',
             key: 'choirSkyBreath',
             label: '高音天幕呼吸',
@@ -825,6 +890,29 @@ export class OptionsMenu {
             step: 0.01,
             decimals: 2,
           },
+          { kind: 'group', title: '外接音频联动' },
+          {
+            kind: 'slider',
+            key: 'externalLatencyMs',
+            label: '外接延迟补偿',
+            desc: '仅在外接捕获模式下生效，用于对齐蓝牙耳机音频延迟。',
+            min: 0,
+            max: 300,
+            step: 10,
+            decimals: 0,
+            unit: ' ms',
+          },
+          {
+            kind: 'slider',
+            key: 'externalInputGain',
+            label: '外接输入增益',
+            desc: '仅在外接捕获模式下生效，在自动响度补偿之上微调频谱与氛围响应猛度。',
+            min: 0.5,
+            max: 2.0,
+            step: 0.05,
+            decimals: 2,
+            unit: 'x',
+          },
         ];
 
       case 'CAMERA':
@@ -973,7 +1061,7 @@ export class OptionsMenu {
             tag: this.presetName === preset.name ? '当前' : '应用',
             run: () => {
               this.presetName = preset.name;
-              Object.assign(this.params, cloneParams(preset.params));
+              applyVisualPresetParams(this.params, preset.params);
               this.emitChange();
               this.renderActiveTab();
               this.showToast(`已应用预设：${display}`);
@@ -1016,15 +1104,19 @@ export class OptionsMenu {
           {
             kind: 'action',
             label: '恢复出厂默认',
-            desc: '清除已保存的自定义调整并恢复当前预设初始值。',
+            desc: '清除已保存的自定义调整并恢复当前预设初始值（保留音频输入源）。',
             tag: '重置',
             danger: true,
             run: () => {
+              const prevSource = this.params.audioInputSource;
+              const prevProc = this.params.externalProcessName;
               const restored = resetStoredTuning(this.presetName);
               Object.assign(this.params, restored);
+              this.params.audioInputSource = prevSource;
+              this.params.externalProcessName = prevProc;
               this.emitChange();
               this.renderActiveTab();
-              this.showToast('已恢复出厂默认');
+              this.showToast('已恢复出厂默认（已保留音频输入源）');
             },
           },
         ];
@@ -1099,11 +1191,181 @@ export class OptionsMenu {
                 INPUT_ICON_LIST[cycleIndex(idx, INPUT_ICON_LIST.length, dir)].value;
             },
           },
+          ...(isTauriRuntime()
+            ? ([
+                {
+                  kind: 'selector',
+                  label: '音频输入源',
+                  desc: '在本地曲库播放、系统回环捕获与指定进程捕获之间切换。',
+                  resetKey: 'audioInputSource',
+                  getValue: () => this.params.audioInputSource,
+                  getDisplay: () =>
+                    AUDIO_SOURCE_LIST.find((o) => o.value === this.params.audioInputSource)
+                      ?.label ?? '本地曲库',
+                  cycle: (dir) => {
+                    const idx = AUDIO_SOURCE_LIST.findIndex(
+                      (o) => o.value === this.params.audioInputSource
+                    );
+                    this.params.audioInputSource =
+                      AUDIO_SOURCE_LIST[cycleIndex(idx, AUDIO_SOURCE_LIST.length, dir)].value;
+                    if (
+                      this.params.audioInputSource === 'process' &&
+                      this.audioProcesses.length === 0 &&
+                      this.onRefreshAudioProcesses
+                    ) {
+                      void this.onRefreshAudioProcesses().then((list) => {
+                        this.setAudioProcesses(list);
+                      });
+                    }
+                    window.setTimeout(() => {
+                      if (!this.disposed && this.visible && this.activeTab === 'SYSTEM') {
+                        this.renderActiveTab();
+                      }
+                    }, 0);
+                  },
+                },
+                ...(this.params.audioInputSource === 'process'
+                  ? ([
+                      {
+                        kind: 'selector',
+                        label: '目标音频进程',
+                        desc: '选择要隔离捕获的播放器进程，自动优先识别网易云音乐。',
+                        getValue: () => this.params.externalProcessName,
+                        getDisplay: () => {
+                          if (this.audioProcesses.length === 0) {
+                            return this.params.externalProcessName
+                              ? this.params.externalProcessName
+                              : '未检测到进程';
+                          }
+                          const matched = this.audioProcesses.find(
+                            (p) =>
+                              p.name.toLowerCase() ===
+                              this.params.externalProcessName.toLowerCase()
+                          );
+                          const chosen = matched ?? this.audioProcesses[0];
+                          return chosen.isActive ? `${chosen.displayName} (发声)` : chosen.displayName;
+                        },
+                        cycle: (dir) => {
+                          if (this.audioProcesses.length === 0) return;
+                          const curIdx = this.audioProcesses.findIndex(
+                            (p) =>
+                              p.name.toLowerCase() ===
+                              this.params.externalProcessName.toLowerCase()
+                          );
+                          const next =
+                            this.audioProcesses[
+                              cycleIndex(curIdx < 0 ? 0 : curIdx, this.audioProcesses.length, dir)
+                            ];
+                          this.params.externalProcessName = next.name;
+                        },
+                      },
+                      {
+                        kind: 'action',
+                        label: '刷新音频进程',
+                        desc: '重新扫描当前运行及正在发声的音频进程。',
+                        tag: '刷新',
+                        run: () => {
+                          if (!this.onRefreshAudioProcesses) return;
+                          void this.onRefreshAudioProcesses().then((list) => {
+                            this.setAudioProcesses(list);
+                            this.showToast(
+                              list.length > 0 ? `已识别 ${list.length} 个进程` : '未检测到音频进程'
+                            );
+                          });
+                        },
+                      },
+                    ] as RowDef[])
+                  : []),
+              ] as RowDef[])
+            : ([
+                {
+                  kind: 'readonly',
+                  label: '音频输入源',
+                  desc: '浏览器调试模式仅支持本地曲库，桌面端可使用系统或进程音频捕获。',
+                  value: '本地曲库',
+                },
+              ] as RowDef[])),
+          { kind: 'group', title: '外接歌词' },
           {
-            kind: 'readonly',
-            label: '音频输入源',
-            desc: '当前使用本地音频曲库播放，后续将支持系统音频捕获。',
-            value: '本地曲库',
+            kind: 'selector',
+            label: '外接歌词样式',
+            desc: '电影移焦（镜头光学景深与双层记忆残影）、风挡平显（顶部水平固定）或关闭。',
+            resetKey: 'externalLyricStyle',
+            getValue: () => this.params.externalLyricStyle,
+            getDisplay: () =>
+              LYRIC_STYLE_LIST.find((o) => o.value === this.params.externalLyricStyle)?.label ??
+              '电影移焦',
+            cycle: (dir) => {
+              const idx = LYRIC_STYLE_LIST.findIndex(
+                (o) => o.value === this.params.externalLyricStyle
+              );
+              this.params.externalLyricStyle =
+                LYRIC_STYLE_LIST[cycleIndex(idx, LYRIC_STYLE_LIST.length, dir)].value;
+            },
+          },
+          ...(this.params.audioInputSource !== 'local' && this.lyricCandidates.length > 0
+            ? ([
+                {
+                  kind: 'selector',
+                  label: '歌词匹配版本',
+                  desc: '若自动匹配到短版/翻唱词，可左右切换候选专辑版本并自动更新缓存。',
+                  getValue: () => String(this.selectedLyricCandidateId ?? ''),
+                  getDisplay: () => {
+                    const list = this.lyricCandidates;
+                    let idx = list.findIndex((c) => c.id === this.selectedLyricCandidateId);
+                    if (idx < 0) idx = 0;
+                    const c = list[idx];
+                    const rawName = (c.album || c.title || '未知版本').trim();
+                    const shortName =
+                      rawName.length > 16 ? `${rawName.slice(0, 15)}…` : rawName;
+                    const totalSec = Math.floor(Math.max(0, c.durationMs) / 1000);
+                    const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+                    const ss = String(totalSec % 60).padStart(2, '0');
+                    const durStr = totalSec > 0 ? ` (${mm}:${ss})` : '';
+                    return `${idx + 1}/${list.length} ${shortName}${durStr}`;
+                  },
+                  cycle: (dir) => {
+                    const list = this.lyricCandidates;
+                    if (list.length === 0) return;
+                    let idx = list.findIndex((c) => c.id === this.selectedLyricCandidateId);
+                    if (idx < 0) idx = 0;
+                    const next = list[cycleIndex(idx, list.length, dir)];
+                    this.selectedLyricCandidateId = next.id;
+                    this.onSelectLyricCandidate?.(next.id);
+                  },
+                },
+              ] as RowDef[])
+            : []),
+          ...(this.params.audioInputSource !== 'local' && this.onRefreshLyrics
+            ? ([
+                {
+                  kind: 'action',
+                  label: '重新匹配歌词',
+                  desc: '绕过本地缓存重新联网检索当前歌曲的歌词、封面与完整合作歌手信息。',
+                  tag: 'REFRESH',
+                  run: () => {
+                    this.onRefreshLyrics?.();
+                    this.showToast('正在重新匹配歌词');
+                  },
+                },
+              ] as RowDef[])
+            : []),
+          {
+            kind: 'toggle',
+            key: 'lyricShowTranslation',
+            label: '歌词双语译文',
+            desc: '开启后在原文下方显示柔和淡银灰译文（若曲目提供翻译）。',
+          },
+          {
+            kind: 'slider',
+            key: 'lyricOffsetMs',
+            label: '歌词时间偏移',
+            desc: '微调外接播放或蓝牙耳机延迟下的同步歌词踩点（正值提前）。',
+            min: -2000,
+            max: 2000,
+            step: 100,
+            decimals: 0,
+            unit: ' ms',
           },
         ];
     }
@@ -1680,6 +1942,29 @@ export class OptionsMenu {
     this.renderActiveTab();
   }
 
+  setLyricCandidates(candidates: LyricsCandidate[], selectedId: number | null): void {
+    this.lyricCandidates = candidates;
+    this.selectedLyricCandidateId = selectedId;
+    if (this.visible && this.activeTab === 'SYSTEM') {
+      this.renderActiveTab();
+    }
+  }
+
+  setAudioProcesses(list: AudioProcessInfo[]): void {
+    this.audioProcesses = list;
+    if (
+      this.params.audioInputSource === 'process' &&
+      !this.params.externalProcessName &&
+      list.length > 0
+    ) {
+      this.params.externalProcessName = list[0].name;
+      this.emitChange();
+    }
+    if (this.visible && this.activeTab === 'SYSTEM') {
+      this.renderActiveTab();
+    }
+  }
+
   setInputIconKind(kind: ActiveInputKind): void {
     const isGamepad = kind !== 'keyboard';
     this.qHintEl.innerHTML = renderInputPromptHtml(kind, 'lb', '[Q]', 'sw-opt-tab-key-text');
@@ -1757,7 +2042,7 @@ export class OptionsMenu {
     if (this.activeTab === 'PRESETS') {
       const base = getPresetByName(DEFAULT_PRESET_NAME);
       this.presetName = base.name;
-      Object.assign(this.params, cloneParams(base.params));
+      applyVisualPresetParams(this.params, base.params);
       this.renderActiveTab();
     } else {
       this.rowRefreshers.forEach((fn) => fn());
@@ -1796,7 +2081,7 @@ export class OptionsMenu {
         return;
       }
       this.presetName = parsed.presetName;
-      Object.assign(this.params, parsed.params);
+      applyVisualPresetParams(this.params, parsed.params);
       this.emitChange();
       this.renderActiveTab();
       this.uiSound.playConfirm();

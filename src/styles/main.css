@@ -69,3 +69,26 @@ body,
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
+
+.sw-diag-overlay {
+  position: fixed;
+  top: 44px;
+  left: 24px;
+  z-index: 95;
+  display: none;
+  padding: 7px 10px;
+  pointer-events: none;
+  background: rgba(3, 10, 22, 0.76);
+  border: 1px solid rgba(190, 225, 255, 0.22);
+  color: rgba(232, 244, 255, 0.92);
+  font-family: var(--ac-font-mono);
+  font-size: 11px;
+  line-height: 1.48;
+  letter-spacing: 0.04em;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-diag-overlay.is-visible {
+  display: block;
+}

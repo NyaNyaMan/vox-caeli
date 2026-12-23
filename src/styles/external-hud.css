@@ -1,0 +1,966 @@
+/* Plan A External Audio Mode HUD + Horizon-Aligned Sky Lyrics
+ * Strictly monochrome AC7/8 aesthetic: unobstructed upper sky, sharp square cover,
+ * razor-thin progress line, zero rounded pills, zero decorative badges.
+ */
+
+/* Hide local playlist & right columnar waveform when external audio mode is active */
+.sw-hud.is-external-mode .sw-left-panel,
+.sw-hud.is-external-mode .sw-now-panel {
+  display: none;
+}
+
+.sw-ext-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 200ms ease-out,
+    visibility 0ms linear 200ms;
+  font-family: var(--ac-font-sans);
+  font-variant-numeric: tabular-nums;
+  text-shadow:
+    0 1px 8px rgba(2, 6, 18, 0.9),
+    0 0 18px rgba(2, 6, 18, 0.55);
+}
+
+.sw-ext-hud.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 200ms ease-out,
+    visibility 0ms;
+}
+
+.sw-ext-hud.is-hidden,
+.sw-ext-hud.is-options-open {
+  opacity: 0;
+}
+
+.sw-ext-hud.is-hidden *,
+.sw-ext-hud.is-options-open *,
+.sw-ext-hud:not(.is-active) * {
+  pointer-events: none !important;
+}
+
+/* Minimal top-left source indicator (pure text, zero box/dot/color icon) */
+.sw-ext-source {
+  position: fixed;
+  top: 28px;
+  left: 36px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  color: rgba(215, 228, 245, 0.56);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Minimal top-right frameless CAM switcher matching local mode */
+.sw-ext-cam {
+  position: fixed;
+  top: 28px;
+  right: 40px;
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 1px 0 3px;
+  margin: 0;
+  font-family: var(--ac-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: rgba(224, 236, 250, 0.78);
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  text-shadow: inherit;
+  transition:
+    color 120ms ease-out,
+    text-shadow 120ms ease-out;
+}
+
+.sw-ext-cam::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(242, 248, 255, 0.86);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 120ms ease-out;
+  pointer-events: none;
+}
+
+.sw-ext-cam:hover {
+  color: #ffffff;
+}
+
+.sw-ext-cam:hover::after {
+  transform: scaleX(1);
+}
+
+.sw-ext-cam.is-locked {
+  color: rgba(244, 249, 255, 0.96);
+}
+
+.sw-ext-cam.is-flash {
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(242, 248, 255, 0.65);
+}
+
+/* Respect desktop frameless top breathing room */
+.is-desktop-frameless .sw-ext-source,
+.is-desktop-frameless .sw-ext-cam {
+  top: 38px;
+}
+
+/* Bottom-left Tactical Media Pod */
+.sw-ext-pod {
+  position: fixed;
+  left: 36px;
+  bottom: 58px;
+  width: min(390px, 40vw);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.sw-ext-cover-wrap {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
+  border: 1px solid rgba(215, 230, 255, 0.22);
+  background: #040914;
+  overflow: hidden;
+}
+
+.sw-ext-cover-wrap.is-empty {
+  display: none;
+}
+
+.sw-ext-cover-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 14px rgba(2, 6, 18, 0.52);
+}
+
+.sw-ext-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sw-ext-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sw-ext-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: rgba(244, 249, 255, 0.96);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sw-ext-artist {
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: rgba(190, 206, 226, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sw-ext-progress-hit {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  margin-top: 0;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.sw-ext-progress-hit.is-calibratable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.sw-ext-progress-hit.is-readonly {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.sw-ext-progress-track {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  background: rgba(190, 220, 250, 0.22);
+  transition:
+    height 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.sw-ext-progress-hit.is-calibratable:hover .sw-ext-progress-track,
+.sw-ext-progress-hit.is-calibratable.is-scrubbing .sw-ext-progress-track {
+  height: 3px;
+  background: rgba(205, 228, 255, 0.34);
+}
+
+.sw-ext-progress-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 0%;
+  background: rgba(244, 249, 255, 0.94);
+}
+
+.sw-ext-progress-fill::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  width: 2px;
+  height: 8px;
+  background: #ffffff;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.sw-ext-progress-hit.is-calibratable:hover .sw-ext-progress-fill::after,
+.sw-ext-progress-hit.is-calibratable.is-scrubbing .sw-ext-progress-fill::after {
+  opacity: 1;
+}
+
+.sw-ext-progress-preview {
+  position: absolute;
+  top: -15px;
+  left: 0%;
+  transform: translateX(-50%);
+  font-family: var(--ac-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: rgba(244, 249, 255, 0.9);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+  text-shadow: 0 1px 6px rgba(2, 6, 18, 0.96);
+}
+
+.sw-ext-progress-hit.is-calibratable.is-hovering .sw-ext-progress-preview,
+.sw-ext-progress-hit.is-calibratable.is-scrubbing .sw-ext-progress-preview {
+  opacity: 1;
+}
+
+.sw-ext-time {
+  margin-top: 1px;
+  font-family: var(--ac-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: rgba(210, 226, 246, 0.72);
+}
+
+/* Razor-sharp GPU-accelerated DOM Synced Lyrics Layer (cinema-focus & hud-horizon) */
+.sw-lyrics-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+.sw-lyrics-layer.is-active {
+  opacity: 1;
+}
+
+.sw-lyrics-layer.is-hidden,
+.sw-lyrics-layer.is-options-open {
+  opacity: 0;
+}
+
+/* Mode 3: Static Horizontal Ace Combat Radio Subtitle (0° locked, pure opacity fade) */
+.sw-lyrics-hud-horizon {
+  position: fixed;
+  top: 16vh;
+  left: 50%;
+  width: min(86vw, 1480px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+
+.sw-lyrics-hud-horizon.is-visible {
+  opacity: 1;
+}
+
+.sw-lyrics-hud-horizon .sw-lyric-line-group {
+  transform: none;
+  transition: opacity 200ms ease-out;
+}
+
+.sw-lyrics-hud-horizon .sw-lyric-line-group.is-switching {
+  opacity: 0;
+  transform: none;
+}
+
+.sw-hud-primary-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  max-width: 100%;
+}
+
+.sw-hud-tick {
+  width: 12px;
+  height: 1px;
+  flex-shrink: 0;
+  background: rgba(215, 232, 255, 0.24);
+}
+
+.sw-lyric-line-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 300ms ease-out,
+    transform 300ms ease-out;
+}
+
+.sw-lyric-line-group.is-switching {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.sw-lyric-primary {
+  font-size: calc(clamp(19px, 2.05vw, 28px) * var(--hud-font-scale, 1));
+  font-weight: 400;
+  letter-spacing: var(--hud-letter-spacing, 0.14em);
+  line-height: 1.38;
+  max-width: 100%;
+  white-space: nowrap;
+  padding-inline: 0.35em;
+  box-sizing: border-box;
+  color: rgba(244, 249, 255, 0.96);
+  text-shadow:
+    0 2px 14px rgba(2, 6, 18, 0.86),
+    0 0 26px rgba(170, 215, 255, 0.24);
+}
+
+.sw-lyric-primary.is-wrapped {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.35;
+}
+
+.sw-lyric-trans {
+  max-width: min(76vw, 1280px);
+  white-space: normal;
+  word-break: break-word;
+  text-wrap: balance;
+  font-size: clamp(12.5px, 1.08vw, 15px);
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  color: rgba(196, 212, 232, 0.68);
+  text-shadow: 0 1px 10px rgba(2, 6, 18, 0.92);
+}
+
+/* Mode 1: Cinema Rack-Focus (symphonic slow motion + visible silver-mist double-exposure + dual-color aurora flare) */
+.sw-lyrics-cinema {
+  --lyric-swell: 0;
+  --lyric-energy: 0;
+  --ghost-tx: 0vw;
+  --ghost-ty: 0vh;
+  --ghost-tz: 0px;
+  position: fixed;
+  top: 18vh;
+  left: 50%;
+  width: min(86vw, 1520px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  text-align: center;
+  transition: opacity 420ms ease-out;
+  overflow: visible;
+}
+
+.sw-lyrics-cinema.is-visible {
+  opacity: 1;
+}
+
+/* Seamless dark air-mist cushion (invisible against night sky; prevents bright wave crests from washing out lyrics) */
+.sw-cinema-mist {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  width: 120vw;
+  height: 46vh;
+  transform: translate3d(-50%, -50%, 0);
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 46% 44% at 50% 50%,
+    rgba(4, 9, 16, 0.44) 0%,
+    rgba(4, 9, 16, 0.28) 32%,
+    rgba(4, 9, 16, 0.1) 62%,
+    rgba(4, 9, 16, 0) 100%
+  );
+}
+
+/* Chorus warm-amber outer reflection aura echoing the rear horizon aurora (capped ~0.12) */
+.sw-cinema-warm-aura {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  width: 58vw;
+  max-width: 960px;
+  height: 110px;
+  pointer-events: none;
+  transform: translate3d(-50%, -50%, 0);
+  opacity: calc(max(0, var(--lyric-swell) - 0.28) * 0.17);
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 50%,
+    rgba(255, 178, 92, 0.82) 0%,
+    rgba(255, 142, 58, 0.32) 44%,
+    rgba(255, 128, 48, 0) 100%
+  );
+  filter: blur(28px);
+  will-change: opacity;
+}
+
+/* Core widescreen anamorphic horizontal ice-cyan lens flare (38vw ~ 68vw breathing span) */
+.sw-cinema-flare {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  width: 68vw;
+  max-width: 1120px;
+  height: 44px;
+  pointer-events: none;
+  transform: translate3d(calc(-50% + var(--ghost-tx) * 0.35), -50%, 0)
+    scaleX(calc(0.56 + var(--lyric-swell) * 0.44));
+  opacity: calc(0.16 + var(--lyric-swell) * 0.62 + var(--lyric-energy) * 0.12);
+  background: radial-gradient(
+    ellipse 50% 44% at 50% 50%,
+    rgba(225, 248, 255, 0.42) 0%,
+    rgba(128, 224, 255, 0.18) 34%,
+    rgba(88, 192, 238, 0.05) 68%,
+    rgba(88, 192, 238, 0) 100%
+  );
+  filter: blur(8px);
+  will-change: transform, opacity;
+}
+
+.sw-cinema-flare::after {
+  content: '';
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    90deg,
+    rgba(180, 234, 255, 0) 0%,
+    rgba(165, 234, 255, 0.18) 22%,
+    rgba(242, 251, 255, 0.64) 50%,
+    rgba(165, 234, 255, 0.18) 78%,
+    rgba(180, 234, 255, 0) 100%
+  );
+  filter: blur(3px);
+}
+
+.sw-cinema-stage {
+  position: relative;
+  width: 100%;
+  min-height: 118px;
+}
+
+/* Outer exit shell: strictly identity transform/opacity/filter while active; ONLY runs exit envelope */
+.sw-cinema-outer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  opacity: 1;
+  filter: blur(0px);
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-outer.is-exiting {
+  animation: vcCinemaOuterOut 2200ms cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+  pointer-events: none;
+}
+
+.sw-cinema-outer.is-exiting.is-fast-exit {
+  animation-duration: 900ms;
+}
+
+/* Visible silver-mist giant double-exposure backdrop (same-node nested fade, zero flash/reset) */
+.sw-cinema-backdrop-outer {
+  position: absolute;
+  top: -28px;
+  left: -18%;
+  right: -18%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  pointer-events: none;
+  overflow: visible;
+  will-change: opacity;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-outer.is-verse .sw-cinema-backdrop-outer {
+  opacity: calc(0.15 + var(--lyric-swell) * 0.04);
+}
+
+.sw-cinema-outer.is-chorus .sw-cinema-backdrop-outer {
+  opacity: calc(0.2 + var(--lyric-swell) * 0.1);
+}
+
+.sw-cinema-backdrop-fade {
+  opacity: 1;
+  will-change: opacity;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-outer.is-exiting .sw-cinema-backdrop-fade {
+  animation: vcCinemaBackdropOut 1500ms ease-out forwards;
+}
+
+.sw-cinema-outer.is-exiting.is-fast-exit .sw-cinema-backdrop-fade {
+  animation-duration: 700ms;
+}
+
+.sw-cinema-backdrop-in {
+  perspective: 950px;
+  transform-style: preserve-3d;
+  will-change: opacity;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-backdrop-in.is-entering {
+  animation: vcCinemaBackdropIn 1800ms ease-out forwards;
+}
+
+.sw-cinema-backdrop-in.is-steady {
+  opacity: 1;
+}
+
+/* Dedicated 3D pure-translation perspective carrier (strictly 0° horizontal, decoupled from exit shell) */
+.cinematic-ghost-stage {
+  transform: translate3d(
+    var(--ghost-tx, 0vw),
+    var(--ghost-ty, 0vh),
+    var(--ghost-tz, 0px)
+  );
+  transform-origin: 50% 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-backdrop {
+  font-family:
+    'Noto Serif SC',
+    'Source Han Serif SC',
+    'Songti SC',
+    'STSong',
+    'Yu Mincho',
+    'Cormorant Garamond',
+    Georgia,
+    serif;
+  font-size: clamp(54px, 6.2vw, 88px);
+  font-weight: 400;
+  letter-spacing: 0.35em;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: rgba(224, 242, 255, 1);
+  text-shadow:
+    0 0 28px rgba(165, 232, 255, 0.22),
+    0 0 54px rgba(130, 214, 255, 0.12);
+  filter: blur(7px);
+  user-select: none;
+  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+  animation: vcCinemaBackdropBreath 18s linear forwards;
+}
+
+/* Inner foreground shell: rack-in + mask sweep + 18s linear dolly (classes NEVER removed on exit!) */
+.sw-cinema-inner {
+  position: relative;
+  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-inner.is-entering {
+  animation: vcCinemaInnerIn 1850ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.sw-cinema-inner.is-steady {
+  opacity: 1;
+  filter: blur(0px);
+  transform: translate3d(0, 0, 0);
+}
+
+.sw-cinema-fg-offset {
+  position: relative;
+  transform: translate3d(var(--entry-offset-x, 0vw), 0, 0)
+    scale3d(var(--entry-base-scale, 1), var(--entry-base-scale, 1), 1);
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+}
+
+.sw-cinema-fg-dolly {
+  will-change: transform;
+  backface-visibility: hidden;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+}
+
+.sw-cinema-inner.is-entering .sw-cinema-fg-dolly,
+.sw-cinema-inner.is-steady .sw-cinema-fg-dolly {
+  animation: vcCinemaFgDolly 18s linear forwards;
+}
+
+.sw-cinema-fg-mask {
+  width: 100%;
+  padding-inline: 0.4em;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Wide-feathered silky light-curtain mask sweeps (1880ms, 45%+ soft feather) */
+.sw-cinema-outer.sweep-ltr .sw-cinema-inner.is-entering .sw-cinema-fg-mask {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 54%,
+    transparent 74%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 54%,
+    transparent 74%,
+    transparent 100%
+  );
+  -webkit-mask-size: 360% 100%;
+  mask-size: 360% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: vcCinemaMaskLtr 1880ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+.sw-cinema-outer.sweep-rtl .sw-cinema-inner.is-entering .sw-cinema-fg-mask {
+  -webkit-mask-image: linear-gradient(
+    270deg,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 54%,
+    transparent 74%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    270deg,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 54%,
+    transparent 74%,
+    transparent 100%
+  );
+  -webkit-mask-size: 360% 100%;
+  mask-size: 360% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: vcCinemaMaskRtl 1880ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+.sw-cinema-outer.sweep-center .sw-cinema-inner.is-entering .sw-cinema-fg-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 52% 64% at 50% 50%,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 58%,
+    transparent 86%
+  );
+  mask-image: radial-gradient(
+    ellipse 52% 64% at 50% 50%,
+    #000 0%,
+    #000 32%,
+    rgba(0, 0, 0, 0.48) 58%,
+    transparent 86%
+  );
+  -webkit-mask-position: 50% 50%;
+  mask-position: 50% 50%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: vcCinemaMaskCenter 1880ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+/* Static per-line letter-spacing (ZERO letter-spacing animation => zero CPU text reflow!) */
+.sw-cinema-primary {
+  --sheen-peak: 0.22;
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding-inline: 0.4em;
+  box-sizing: border-box;
+  white-space: nowrap;
+  font-family:
+    'Noto Serif SC',
+    'Source Han Serif SC',
+    'Songti SC',
+    'STSong',
+    'Yu Mincho',
+    'Cormorant Garamond',
+    Georgia,
+    serif;
+  font-size: calc(clamp(23px, 2.5vw, 35px) * var(--cinema-font-scale, 1));
+  font-weight: 400;
+  letter-spacing: var(--cinema-letter-spacing, 0.15em);
+  line-height: 1.42;
+  color: rgba(246, 250, 255, 0.97);
+  text-shadow:
+    0 2px 18px rgba(2, 6, 18, 0.94),
+    0 0 calc(16px + var(--lyric-swell) * 20px)
+      rgba(230, 246, 255, calc(0.2 + var(--lyric-swell) * 0.24)),
+    0 0 calc(34px + var(--lyric-swell) * 34px)
+      rgba(148, 224, 255, calc(0.1 + var(--lyric-swell) * 0.2));
+}
+
+.sw-cinema-primary.is-wrapped {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.35;
+}
+
+.sw-cinema-outer.is-chorus .sw-cinema-primary {
+  --sheen-peak: 0.42;
+}
+
+/* Slow projector-style optical sheen drifting gently across glyphs during hold (5.6s cycle, GPU only) */
+.sw-cinema-inner.is-entering .sw-cinema-primary::after,
+.sw-cinema-inner.is-steady .sw-cinema-primary::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  padding-inline: inherit;
+  box-sizing: border-box;
+  pointer-events: none;
+  color: transparent;
+  background: linear-gradient(
+    108deg,
+    transparent 26%,
+    rgba(255, 255, 255, 0.85) 50%,
+    transparent 74%
+  );
+  background-size: 260% 100%;
+  background-position: 140% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  opacity: 0;
+  animation: vcCinemaSheen 5600ms ease-in-out 1400ms infinite;
+}
+
+.sw-cinema-trans {
+  max-width: min(76vw, 1280px);
+  padding-inline: 0.35em;
+  box-sizing: border-box;
+  white-space: normal;
+  word-break: break-word;
+  text-wrap: balance;
+  font-family:
+    'Noto Serif SC',
+    'Source Han Serif SC',
+    'Songti SC',
+    'STSong',
+    'Yu Mincho',
+    'Cormorant Garamond',
+    Georgia,
+    serif;
+  font-size: clamp(13px, 1.14vw, 15.5px);
+  font-weight: 400;
+  letter-spacing: 0.11em;
+  line-height: 1.45;
+  color: rgba(214, 228, 246, 0.78);
+  text-shadow:
+    0 2px 14px rgba(2, 6, 18, 0.96),
+    0 0 18px rgba(4, 10, 22, 0.72);
+}
+
+.sw-cinema-inner.is-entering .sw-cinema-trans {
+  opacity: 0;
+  animation: vcCinemaTransIn 1500ms cubic-bezier(0.22, 0.61, 0.36, 1) 220ms forwards;
+}
+
+@keyframes vcCinemaInnerIn {
+  0% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: translate3d(0, 22px, 0);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vcCinemaOuterOut {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(15px);
+    transform: translate3d(0, -60px, 0) scale3d(1.09, 1.09, 1);
+  }
+}
+
+@keyframes vcCinemaBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes vcCinemaBackdropOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vcCinemaTransIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vcCinemaFgDolly {
+  0% {
+    transform: translate3d(0, 0, 0) scale3d(0.975, 0.975, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1.04, 1.04, 1);
+  }
+}
+
+@keyframes vcCinemaBackdropBreath {
+  0% {
+    transform: scale3d(1.03, 1.03, 1);
+  }
+  100% {
+    transform: scale3d(0.98, 0.98, 1);
+  }
+}
+
+@keyframes vcCinemaMaskLtr {
+  0% {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  100% {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+}
+
+@keyframes vcCinemaMaskRtl {
+  0% {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+  100% {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+}
+
+@keyframes vcCinemaMaskCenter {
+  0% {
+    -webkit-mask-size: 8% 110%;
+    mask-size: 8% 110%;
+  }
+  100% {
+    -webkit-mask-size: 460% 320%;
+    mask-size: 460% 320%;
+  }
+}
+
+@keyframes vcCinemaSheen {
+  0% {
+    opacity: 0;
+    background-position: 140% 0;
+  }
+  12% {
+    opacity: var(--sheen-peak);
+  }
+  42% {
+    opacity: calc(var(--sheen-peak) * 0.65);
+  }
+  58% {
+    opacity: 0;
+    background-position: -40% 0;
+  }
+  100% {
+    opacity: 0;
+    background-position: -40% 0;
+  }
+}

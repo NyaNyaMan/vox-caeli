@@ -578,6 +578,19 @@ export class BrowserLocalAudioProvider implements AudioSourceProvider {
     }
     out.lowMidRms = Math.sqrt(lowMidAcc / (LOW_MID_END - LOW_MID_START + 1));
 
+    // 真实采样率与 binCount 计算的 30Hz ~ 105Hz 超低频 RMS（跳过 bin 0 直流分量）
+    const binHz = ctx.sampleRate / (this.binCount * 2);
+    const subStart = clamp(Math.floor(30 / binHz), 1, maxBin);
+    const subEnd = clamp(Math.ceil(105 / binHz), subStart, maxBin);
+    let subSq = 0;
+    let subCount = 0;
+    for (let b = subStart; b <= subEnd; b += 1) {
+      const v = dbToNorm(dbs[b]);
+      subSq += v * v;
+      subCount += 1;
+    }
+    out.subBassLevel = subCount > 0 ? Math.sqrt(subSq / subCount) : 0;
+
     // 全频段能量与峰值
     let energyAcc = 0;
     let peak = 0;

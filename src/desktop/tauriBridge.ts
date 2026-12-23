@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -35,6 +35,53 @@ export interface WindowChromeState {
   alwaysOnTop: boolean;
 }
 
+export interface AudioProcessInfo {
+  pid: number;
+  name: string;
+  displayName: string;
+  isActive: boolean;
+}
+
+export interface SmtcState {
+  hasSession: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  sourceApp: string;
+  playbackStatus: 'Playing' | 'Paused' | 'Stopped' | 'Idle' | string;
+  hasTimeline: boolean;
+  canSeek: boolean;
+  positionMs: number;
+  durationMs: number;
+  lastUpdatedMs: number;
+  coverDataUrl: string | null;
+}
+
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+  translation: string | null;
+}
+
+export interface LyricsCandidate {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  source: string;
+}
+
+export interface LyricsPayload {
+  lines: LyricLine[];
+  source: string;
+  durationMs: number;
+  coverDataUrl: string | null;
+  selectedId: number | null;
+  candidates: LyricsCandidate[];
+  matchedArtists: string[];
+}
+
 const AUDIO_EXTENSIONS = ['mp3', 'flac', 'wav', 'm4a', 'aac', 'ogg'];
 
 export function isTauriRuntime(): boolean {
@@ -63,6 +110,168 @@ export async function scanAudioPaths(paths: string[]): Promise<ScannedTrack[]> {
     return await invoke<ScannedTrack[]>('scan_audio_paths', { paths });
   } catch {
     return [];
+  }
+}
+
+export async function listAudioProcesses(): Promise<AudioProcessInfo[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    return await invoke<AudioProcessInfo[]>('list_audio_processes');
+  } catch {
+    return [];
+  }
+}
+
+export async function startExternalAudioCapture(
+  mode: 'system' | 'process',
+  pid: number | null,
+  onPacket: (buffer: ArrayBuffer) => void
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('External audio capture requires the desktop runtime.');
+  }
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = onPacket;
+  await invoke('start_audio_capture', {
+    mode,
+    pid: pid ?? null,
+    channel,
+  });
+}
+
+export async function stopExternalAudioCapture(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('stop_audio_capture');
+  } catch {
+    // Ignore stop errors during teardown
+  }
+}
+
+export async function getSmtcState(): Promise<SmtcState | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<SmtcState>('get_smtc_state');
+  } catch {
+    return null;
+  }
+}
+
+export async function setSmtcPreferredProcess(processName: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('set_smtc_preferred_process', { processName });
+  } catch {
+    // Ignore SMTC preference update errors
+  }
+}
+
+export async function subscribeSmtcState(
+  onChange: (state: SmtcState) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    return await listen<SmtcState>('vox-smtc-update', (event) => {
+      if (event.payload) {
+        onChange(event.payload);
+      }
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+export async function smtcTogglePlayPause(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>('smtc_toggle_play_pause');
+  } catch {
+    return false;
+  }
+}
+
+export async function smtcNextTrack(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>('smtc_next_track');
+  } catch {
+    return false;
+  }
+}
+
+export async function smtcPrevTrack(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>('smtc_prev_track');
+  } catch {
+    return false;
+  }
+}
+
+export async function smtcSeek(positionMs: number): Promise<boolean> {
+  if (!isTauriRuntime() || !Number.isFinite(positionMs)) return false;
+  try {
+    return await invoke<boolean>('smtc_seek', {
+      positionMs: Math.max(0, Math.round(positionMs)),
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSyncedLyrics(
+  title: string,
+  artist: string,
+  album: string,
+  durationMs: number,
+  preferredId: number | null = null,
+  forceRefresh = false
+): Promise<LyricsPayload> {
+  if (!isTauriRuntime() || !title.trim()) {
+    return {
+      lines: [],
+      source: '',
+      durationMs: 0,
+      coverDataUrl: null,
+      selectedId: null,
+      candidates: [],
+      matchedArtists: [],
+    };
+  }
+  try {
+    const res = await invoke<LyricsPayload>('fetch_synced_lyrics', {
+      title,
+      artist,
+      album,
+      durationMs: Math.max(0, Math.round(durationMs)),
+      preferredId,
+      forceRefresh,
+    });
+    return {
+      lines: Array.isArray(res?.lines) ? res.lines : [],
+      source: typeof res?.source === 'string' ? res.source : '',
+      durationMs:
+        typeof res?.durationMs === 'number' && Number.isFinite(res.durationMs)
+          ? res.durationMs
+          : 0,
+      coverDataUrl:
+        typeof res?.coverDataUrl === 'string' && res.coverDataUrl.length > 0
+          ? res.coverDataUrl
+          : null,
+      selectedId: typeof res?.selectedId === 'number' ? res.selectedId : null,
+      candidates: Array.isArray(res?.candidates) ? res.candidates : [],
+      matchedArtists: Array.isArray(res?.matchedArtists) ? res.matchedArtists : [],
+    };
+  } catch {
+    return {
+      lines: [],
+      source: '',
+      durationMs: 0,
+      coverDataUrl: null,
+      selectedId: null,
+      candidates: [],
+      matchedArtists: [],
+    };
   }
 }
 

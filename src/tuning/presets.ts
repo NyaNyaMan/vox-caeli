@@ -37,7 +37,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       cameraSmoothness: 1.15,
       airDrift: 1.0,
       cameraMode: 'auto',
-      camSwitchStyle: 'cut',
+      camSwitchStyle: 'glide',
       camSwitchInterval: 12,
       rgbSaturation: 1.35,
       musicColorReact: 1.2,
@@ -55,10 +55,18 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       bloomStrength: 0.52,
       bloomThreshold: 0.84,
       vignetteStrength: 0.24,
+      lensFlareMode: 'subtle',
       fpsCap: 60,
       autoHideHud: false,
       uiSoundEnabled: true,
       inputIconMode: 'auto',
+      audioInputSource: 'local',
+      externalProcessName: '',
+      externalLatencyMs: 0,
+      externalInputGain: 1.0,
+      externalLyricStyle: 'cinema-focus',
+      lyricShowTranslation: true,
+      lyricOffsetMs: 0,
       palette: {
         skyZenith: '#02050d',
         skyHorizon: '#050a18',
@@ -118,10 +126,18 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       bloomStrength: 0.54,
       bloomThreshold: 0.82,
       vignetteStrength: 0.26,
+      lensFlareMode: 'subtle',
       fpsCap: 60,
       autoHideHud: false,
       uiSoundEnabled: true,
       inputIconMode: 'auto',
+      audioInputSource: 'local',
+      externalProcessName: '',
+      externalLatencyMs: 0,
+      externalInputGain: 1.0,
+      externalLyricStyle: 'cinema-focus',
+      lyricShowTranslation: true,
+      lyricOffsetMs: 0,
       palette: {
         skyZenith: '#02040e',
         skyHorizon: '#070b1e',
@@ -163,7 +179,7 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       cameraSmoothness: 0.95,
       airDrift: 1.15,
       cameraMode: 'auto',
-      camSwitchStyle: 'cut',
+      camSwitchStyle: 'glide',
       camSwitchInterval: 9,
       rgbSaturation: 1.3,
       musicColorReact: 1.25,
@@ -181,10 +197,18 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
       bloomStrength: 0.45,
       bloomThreshold: 0.86,
       vignetteStrength: 0.28,
+      lensFlareMode: 'subtle',
       fpsCap: 60,
       autoHideHud: false,
       uiSoundEnabled: true,
       inputIconMode: 'auto',
+      audioInputSource: 'local',
+      externalProcessName: '',
+      externalLatencyMs: 0,
+      externalInputGain: 1.0,
+      externalLyricStyle: 'cinema-focus',
+      lyricShowTranslation: true,
+      lyricOffsetMs: 0,
       palette: {
         skyZenith: '#02050c',
         skyHorizon: '#060c1a',
@@ -197,11 +221,41 @@ export const ATMOSPHERE_PRESETS: AtmospherePreset[] = [
   },
 ];
 
+export const SYSTEM_ENV_KEYS = [
+  'audioInputSource',
+  'externalProcessName',
+  'externalLatencyMs',
+  'externalInputGain',
+  'externalLyricStyle',
+  'lyricShowTranslation',
+  'lyricOffsetMs',
+  'fpsCap',
+  'density',
+  'autoHideHud',
+  'uiSoundEnabled',
+  'inputIconMode',
+] as const;
+
 export function cloneParams(params: VisualTuningParams): VisualTuningParams {
   return {
     ...params,
     palette: { ...params.palette },
   };
+}
+
+/**
+ * Applies a visual/color/audio-response/camera preset onto target WITHOUT overwriting
+ * SYSTEM runtime environment settings (audio input source, external lyrics, fpsCap, etc.).
+ */
+export function applyVisualPresetParams(
+  target: VisualTuningParams,
+  source: VisualTuningParams
+): void {
+  const preserved: Partial<Record<(typeof SYSTEM_ENV_KEYS)[number], unknown>> = {};
+  for (const key of SYSTEM_ENV_KEYS) {
+    preserved[key] = target[key];
+  }
+  Object.assign(target, cloneParams(source), preserved);
 }
 
 export function getPresetByName(name: string): AtmospherePreset {
@@ -267,6 +321,32 @@ function sanitizeTuningObject(
     src.inputIconMode === 'keyboard'
       ? src.inputIconMode
       : fb.inputIconMode;
+  const audioInputSource =
+    src.audioInputSource === 'local' ||
+    src.audioInputSource === 'system' ||
+    src.audioInputSource === 'process'
+      ? src.audioInputSource
+      : fb.audioInputSource;
+  const externalProcessName =
+    typeof src.externalProcessName === 'string'
+      ? src.externalProcessName
+      : fb.externalProcessName;
+  const lensFlareMode =
+    src.lensFlareMode === 'off' ||
+    src.lensFlareMode === 'subtle' ||
+    src.lensFlareMode === 'cinematic'
+      ? src.lensFlareMode
+      : fb.lensFlareMode;
+  const externalLyricStyle =
+    src.externalLyricStyle === 'hud-horizon' || src.externalLyricStyle === 'off'
+      ? src.externalLyricStyle
+      : src.externalLyricStyle === 'cinema-focus' ||
+          src.externalLyricStyle === 'sky-horizon' ||
+          src.externalLyricStyle === 'elastic-wingman' ||
+          src.externalLyricStyle === 'celestial-ring' ||
+          src.externalLyricStyle === 'bottom-center'
+        ? 'cinema-focus'
+        : fb.externalLyricStyle;
 
   return {
     waveScrollSpeed: readNum(src, 'waveScrollSpeed', fb.waveScrollSpeed),
@@ -317,10 +397,24 @@ function sanitizeTuningObject(
     bloomStrength: readNum(src, 'bloomStrength', fb.bloomStrength),
     bloomThreshold: readNum(src, 'bloomThreshold', fb.bloomThreshold),
     vignetteStrength: readNum(src, 'vignetteStrength', fb.vignetteStrength),
+    lensFlareMode,
     fpsCap,
     autoHideHud: typeof src.autoHideHud === 'boolean' ? src.autoHideHud : fb.autoHideHud,
     uiSoundEnabled: typeof src.uiSoundEnabled === 'boolean' ? src.uiSoundEnabled : fb.uiSoundEnabled,
     inputIconMode,
+    audioInputSource,
+    externalProcessName,
+    externalLatencyMs: readNum(src, 'externalLatencyMs', fb.externalLatencyMs),
+    externalInputGain: Math.min(
+      2.0,
+      Math.max(0.5, readNum(src, 'externalInputGain', fb.externalInputGain))
+    ),
+    externalLyricStyle,
+    lyricShowTranslation:
+      typeof src.lyricShowTranslation === 'boolean'
+        ? src.lyricShowTranslation
+        : fb.lyricShowTranslation,
+    lyricOffsetMs: readNum(src, 'lyricOffsetMs', fb.lyricOffsetMs),
     palette: sanitizePalette(src.palette, fb.palette),
   };
 }

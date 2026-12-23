@@ -41,7 +41,9 @@ export interface AudioFrame {
   lowMidRms: number;
   energy: number;
   peak: number;
-  /** 超低频底鼓/定音鼓单发重击瞬态脉冲 (0.0 ~ 1.0，带自适应阈值与冷却门限) */
+  /** 根据真实采样率与 binCount 计算的 30Hz ~ 105Hz 线性超低频 RMS (0.0 ~ 1.0+) */
+  subBassLevel: number;
+  /** 超低频底鼓/定音鼓单发重击瞬态脉冲 (0.0 ~ 1.0，带双门限与冷却门限) */
   kickImpulse: number;
   /** 中高频人声/合唱/弦乐高音非对称平滑包络 (0.0 ~ 1.0) */
   choirSwell: number;

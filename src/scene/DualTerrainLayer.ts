@@ -117,6 +117,8 @@ export class DualTerrainLayer {
   private readonly midHighCols = new Float32Array(WAVE_COLS);
   private readonly kernelWeights = new Float32Array(13);
   private agcRef = 0.45;
+  private colorHeightFloor = 0.04;
+  private colorHeightCeil = 0.58;
   private prevRawBass = 0;
   private prevRawHigh = 0;
   private bassPulse = 0;
@@ -180,6 +182,8 @@ export class DualTerrainLayer {
         uHeadRow: { value: 0 },
         uRowFrac: { value: 0 },
         uPeakScale: { value: 23 },
+        uHeightFloor: { value: 0.04 },
+        uHeightCeiling: { value: 0.58 },
         uUpperPointSize: { value: 2.15 },
         uPixelRatio: { value: 1 },
         uBokehRange: { value: new THREE.Vector2(22, 58) },
@@ -227,6 +231,11 @@ export class DualTerrainLayer {
         uPixelRatio: { value: 1 },
         uBokehRange: { value: new THREE.Vector2(22, 54) },
         uDatumColor: { value: new THREE.Color('#72a0d0') },
+        uValleyColor: { value: new THREE.Color('#123a7a') },
+        uSlopeColor: { value: new THREE.Color('#28cdd8') },
+        uPeakColor: { value: new THREE.Color('#ffba52') },
+        uHeightFloor: { value: 0.04 },
+        uHeightCeiling: { value: 0.58 },
         uRgbSaturation: { value: 1.25 },
         uMusicColorReact: { value: 1.15 },
         uColorFlowPhase: { value: 0 },
@@ -316,6 +325,10 @@ export class DualTerrainLayer {
 
   getHeadRow(): number {
     return this.headRow;
+  }
+
+  getRowFrac(): number {
+    return this.scrollAccumulator;
   }
 
   getTexSize(): THREE.Vector2 {
@@ -587,6 +600,32 @@ export class DualTerrainLayer {
       }
     }
 
+    // 动态波谷基线锚定 + 色阶天花板：确保副歌高潮时波谷依然沉在深色段、绝不整体抬升洗白
+    let rowMinH = this.smoothedCols[0];
+    let rowMaxH = 0;
+    let rowSumH = 0;
+    for (let c = 0; c < WAVE_COLS; c += 1) {
+      const v = this.smoothedCols[c];
+      if (v < rowMinH) rowMinH = v;
+      if (v > rowMaxH) rowMaxH = v;
+      rowSumH += v;
+    }
+    const rowAvgH = rowSumH / WAVE_COLS;
+    const rowLowH = rowMinH + (rowAvgH - rowMinH) * 0.48;
+    const floorTarget = clamp(rowLowH * 0.85, 0.0, 0.48);
+    const floorTau = floorTarget > this.colorHeightFloor ? 0.75 : 2.2;
+    this.colorHeightFloor +=
+      (floorTarget - this.colorHeightFloor) * (1.0 - Math.exp(-safeDt / floorTau));
+
+    const ceilTarget = clamp(
+      Math.max(this.colorHeightFloor + 0.3, rowMaxH * 0.96),
+      0.32,
+      1.48
+    );
+    const ceilTau = ceilTarget > this.colorHeightCeil ? 0.45 : 3.0;
+    this.colorHeightCeil +=
+      (ceilTarget - this.colorHeightCeil) * (1.0 - Math.exp(-safeDt / ceilTau));
+
     // 3) 滚动速度惯性缓降
     const idleSpeed = Math.max(3.5, params.waveScrollSpeed * 0.22);
     const targetSpeed = isPlaying ? Math.max(1, params.waveScrollSpeed) : idleSpeed;
@@ -622,6 +661,8 @@ export class DualTerrainLayer {
     upperU.uHeadRow.value = this.headRow;
     upperU.uRowFrac.value = this.scrollAccumulator;
     upperU.uPeakScale.value = params.peakScale;
+    upperU.uHeightFloor.value = this.colorHeightFloor;
+    upperU.uHeightCeiling.value = this.colorHeightCeil;
     upperU.uUpperPointSize.value = params.upperPointSize;
     upperU.uPixelRatio.value = pixelRatio;
     upperU.uRgbSaturation.value = params.rgbSaturation;
@@ -668,7 +709,12 @@ export class DualTerrainLayer {
     lowerU.uFogStart.value = fogStart;
     lowerU.uFogDensity.value = params.fogDensity;
     lowerU.uBloomThreshold.value = params.bloomThreshold;
+    lowerU.uHeightFloor.value = this.colorHeightFloor;
+    lowerU.uHeightCeiling.value = this.colorHeightCeil;
     (lowerU.uDatumColor.value as THREE.Color).set(palette.datumColor);
+    (lowerU.uValleyColor.value as THREE.Color).set(palette.valleyColor);
+    (lowerU.uSlopeColor.value as THREE.Color).set(palette.slopeColor);
+    (lowerU.uPeakColor.value as THREE.Color).set(palette.peakColor);
 
     const filU = this.filamentMaterial.uniforms;
     filU.uHeadRow.value = this.headRow;

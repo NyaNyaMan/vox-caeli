@@ -9,6 +9,7 @@ import type { UiSoundEngine } from '../ui/UiSoundEngine';
 export interface HudControllerOptions {
   onToggleTuning: () => boolean;
   onCycleCameraMode: (dir: 1 | -1) => void;
+  onVisibilityChange?: (visible: boolean) => void;
   onImportFiles?: () => void;
   onImportFolder?: () => void;
   onToggleFullscreen?: () => void;
@@ -124,6 +125,14 @@ export class HudController {
 
   private waveformPeaks: Float32Array = createPlaceholderPeaks();
   private lastTrackId: string | null = null;
+  private externalSourceLabel: string | null = null;
+  private externalMode = false;
+  private externalControls: {
+    onTogglePlay: () => void;
+    onPrevTrack: () => void;
+    onNextTrack: () => void;
+    onCalibrateSeek?: (deltaMs: number) => void;
+  } | null = null;
   private lastPlaylistStructureKey = '';
   private playingIndex = -1;
   private cursorIndex = -1;
@@ -392,7 +401,9 @@ export class HudController {
 
   private handleTrackChange(track: TrackMetadata | null): void {
     if (track) {
-      this.nowTitleEl.textContent = track.title;
+      if (this.externalSourceLabel === null) {
+        this.nowTitleEl.textContent = track.title;
+      }
       if (track.id !== this.lastTrackId) {
         this.lastTrackId = track.id;
         const cached = this.provider.getWaveformPeaks(track.id);
@@ -401,12 +412,41 @@ export class HudController {
       }
     } else {
       this.lastTrackId = null;
-      this.nowTitleEl.textContent = 'NO TRACK LOADED';
+      if (this.externalSourceLabel === null) {
+        this.nowTitleEl.textContent = 'NO TRACK LOADED';
+      }
       this.waveformPeaks = createPlaceholderPeaks();
       this.lastWaveformDirty = true;
     }
     this.renderTracklist();
     this.updateDynamicHints();
+  }
+
+  setExternalMode(
+    active: boolean,
+    controls?: {
+      onTogglePlay: () => void;
+      onPrevTrack: () => void;
+      onNextTrack: () => void;
+      onCalibrateSeek?: (deltaMs: number) => void;
+    }
+  ): void {
+    this.externalMode = active;
+    this.externalControls = active ? (controls ?? null) : null;
+    this.root.classList.toggle('is-external-mode', active);
+    this.setInputIconKind(this.activeInputKind);
+  }
+
+  setExternalSourceDisplay(label: string | null): void {
+    this.externalSourceLabel = label;
+    if (label !== null) {
+      this.nowTitleEl.textContent = label;
+    } else {
+      const tracks = this.provider.getPlaylist();
+      const idx = this.lastState?.trackIndex ?? 0;
+      const track = tracks[idx];
+      this.nowTitleEl.textContent = track ? track.title : 'NO TRACK LOADED';
+    }
   }
 
   private handleStateChange(state: PlaybackState): void {
@@ -681,24 +721,48 @@ export class HudController {
   setInputIconKind(kind: ActiveInputKind): void {
     this.activeInputKind = kind;
     const isGamepad = kind !== 'keyboard';
+    const ext = this.externalMode;
     for (const entry of this.hintEntries) {
-      const hidden = Boolean(entry.keyboardOnly && isGamepad);
+      let hidden = Boolean(entry.keyboardOnly && isGamepad);
+      if (ext) {
+        if (
+          entry.action === 'track-step' ||
+          entry.action === 'confirm-track' ||
+          entry.action === 'loop' ||
+          entry.action === 'shuffle' ||
+          entry.action === 'load'
+        ) {
+          hidden = true;
+        }
+      }
       entry.btn.classList.toggle('is-hidden-item', hidden);
       entry.dot?.classList.toggle('is-hidden-item', hidden);
       if (hidden) continue;
 
-      if (entry.glyph) {
-        entry.keySlot.innerHTML = renderInputPromptHtml(kind, entry.glyph, entry.keyboardText);
+      if (ext && entry.action === 'seek-hint') {
+        entry.keySlot.innerHTML = renderInputPromptHtml(kind, 'dpad-lr', '[←/→]');
+        entry.labelEl.textContent = '上一首/下一首';
       } else {
-        entry.keySlot.innerHTML = `<span class="sw-hint-key">${entry.keyboardText}</span>`;
+        if (entry.glyph) {
+          entry.keySlot.innerHTML = renderInputPromptHtml(kind, entry.glyph, entry.keyboardText);
+        } else {
+          entry.keySlot.innerHTML = `<span class="sw-hint-key">${entry.keyboardText}</span>`;
+        }
+        entry.labelEl.textContent =
+          isGamepad && entry.gamepadLabel ? entry.gamepadLabel : entry.keyboardLabel;
       }
-      entry.labelEl.textContent =
-        isGamepad && entry.gamepadLabel ? entry.gamepadLabel : entry.keyboardLabel;
     }
     this.updateDynamicHints();
   }
 
   private updateDynamicHints(): void {
+    if (this.externalMode) {
+      const toggleEntry = this.hintEntries.find((e) => e.action === 'toggle');
+      if (toggleEntry) {
+        toggleEntry.labelEl.textContent = '暂停/播放';
+      }
+      return;
+    }
     const isGamepad = this.activeInputKind !== 'keyboard';
     const hasTracks = this.provider.getPlaylist().length > 0;
     const cursorOnOther =
@@ -862,7 +926,10 @@ export class HudController {
 
     switch (btn.dataset.action) {
       case 'toggle':
-        if (this.activeInputKind !== 'keyboard') {
+        if (this.externalMode && this.externalControls) {
+          this.uiSound?.playConfirm();
+          this.externalControls.onTogglePlay();
+        } else if (this.activeInputKind !== 'keyboard') {
           this.confirmTrackCursor();
         } else {
           this.uiSound?.playConfirm();
@@ -876,8 +943,13 @@ export class HudController {
         this.confirmTrackCursor();
         break;
       case 'seek-hint':
-        this.uiSound?.playAdjust();
-        this.seekBy(5);
+        if (this.externalMode && this.externalControls) {
+          this.uiSound?.playHover();
+          this.externalControls.onNextTrack();
+        } else {
+          this.uiSound?.playAdjust();
+          this.seekBy(5);
+        }
         break;
       case 'loop':
         this.uiSound?.playAdjust();
@@ -936,7 +1008,11 @@ export class HudController {
     if (this.tuningOpen) {
       if (event.code === 'Space' && !event.repeat) {
         event.preventDefault();
-        void this.provider.togglePlay();
+        if (this.externalMode && this.externalControls) {
+          this.externalControls.onTogglePlay();
+        } else {
+          void this.provider.togglePlay();
+        }
       } else if (event.code === 'F11' && !event.repeat) {
         event.preventDefault();
         this.toggleFullscreen();
@@ -946,7 +1022,7 @@ export class HudController {
 
     if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
       event.preventDefault();
-      if (!this.hudVisible) {
+      if (this.externalMode || !this.hudVisible) {
         return;
       }
       this.moveTrackCursor(event.code === 'ArrowUp' ? -1 : 1);
@@ -967,37 +1043,67 @@ export class HudController {
       case 'Space':
         if (event.repeat) return;
         event.preventDefault();
-        void this.provider.togglePlay();
+        if (this.externalMode && this.externalControls) {
+          this.uiSound?.playConfirm();
+          this.externalControls.onTogglePlay();
+        } else {
+          void this.provider.togglePlay();
+        }
         break;
       case 'Enter':
         if (event.repeat) return;
         event.preventDefault();
-        this.confirmTrackCursor();
+        if (this.externalMode && this.externalControls) {
+          this.uiSound?.playConfirm();
+          this.externalControls.onTogglePlay();
+        } else {
+          this.confirmTrackCursor();
+        }
         break;
       case 'ArrowLeft':
         event.preventDefault();
-        this.uiSound?.playAdjust();
-        this.seekBy(-5);
+        if (this.externalMode && this.externalControls) {
+          if (event.shiftKey) {
+            this.externalControls.onCalibrateSeek?.(-2000);
+          } else {
+            if (event.repeat) return;
+            this.uiSound?.playHover();
+            this.externalControls.onPrevTrack();
+          }
+        } else {
+          this.uiSound?.playAdjust();
+          this.seekBy(-5);
+        }
         break;
       case 'ArrowRight':
         event.preventDefault();
-        this.uiSound?.playAdjust();
-        this.seekBy(5);
+        if (this.externalMode && this.externalControls) {
+          if (event.shiftKey) {
+            this.externalControls.onCalibrateSeek?.(2000);
+          } else {
+            if (event.repeat) return;
+            this.uiSound?.playHover();
+            this.externalControls.onNextTrack();
+          }
+        } else {
+          this.uiSound?.playAdjust();
+          this.seekBy(5);
+        }
         break;
       case 'KeyR':
-        if (event.repeat) return;
+        if (event.repeat || this.externalMode) return;
         event.preventDefault();
         this.uiSound?.playAdjust();
         this.provider.cycleLoopMode();
         break;
       case 'KeyS':
-        if (event.repeat) return;
+        if (event.repeat || this.externalMode) return;
         event.preventDefault();
         this.uiSound?.playAdjust();
         this.provider.toggleShuffle();
         break;
       case 'KeyO':
-        if (event.repeat) return;
+        if (event.repeat || this.externalMode) return;
         event.preventDefault();
         this.uiSound?.playConfirm();
         if (event.shiftKey && this.options.onImportFolder) {
@@ -1187,6 +1293,7 @@ export class HudController {
   private applyVisibility(): void {
     const hidden = !this.hudVisible || this.hiddenByAuto;
     this.root.classList.toggle('is-hidden', hidden);
+    this.options.onVisibilityChange?.(!hidden);
   }
 
   dispose(): void {

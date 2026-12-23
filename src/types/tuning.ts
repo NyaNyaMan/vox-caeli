@@ -14,6 +14,12 @@ export type CamSwitchStyle = 'cut' | 'glide';
 
 export type InputIconMode = 'auto' | 'xbox' | 'playstation' | 'keyboard';
 
+export type AudioInputSource = 'local' | 'system' | 'process';
+
+export type ExternalLyricStyle = 'cinema-focus' | 'hud-horizon' | 'off';
+
+export type LensFlareMode = 'off' | 'subtle' | 'cinematic';
+
 export interface ColorPalette {
   skyZenith: string;
   skyHorizon: string;
@@ -81,10 +87,18 @@ export interface VisualTuningParams {
   bloomStrength: number;
   bloomThreshold: number;
   vignetteStrength: number;
+  lensFlareMode: LensFlareMode;
   fpsCap: 30 | 60;
   autoHideHud: boolean;
   uiSoundEnabled: boolean;
   inputIconMode: InputIconMode;
+  audioInputSource: AudioInputSource;
+  externalProcessName: string;
+  externalLatencyMs: number;
+  externalInputGain: number;
+  externalLyricStyle: ExternalLyricStyle;
+  lyricShowTranslation: boolean;
+  lyricOffsetMs: number;
   palette: ColorPalette;
 }
 

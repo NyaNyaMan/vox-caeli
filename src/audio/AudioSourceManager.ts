@@ -6,10 +6,9 @@ const ATTACK_LERP = 0.62;
 const RMS_ATTACK_LERP = 0.36;
 const MAX_SAMPLE_STEP_SEC = 0.25;
 
-const SUB_BASS_BAND_COUNT = 26; // 约 32Hz ~ 105Hz
 const CHOIR_BAND_START = 62; // 约 600Hz
 const CHOIR_BAND_END = 104; // 约 4500Hz
-const KICK_COOLDOWN_SEC = 0.33;
+const KICK_COOLDOWN_SEC = 0.34;
 
 export function createEmptyAudioFrame(): AudioFrame {
   return {
@@ -20,6 +19,7 @@ export function createEmptyAudioFrame(): AudioFrame {
     lowMidRms: 0,
     energy: 0,
     peak: 0,
+    subBassLevel: 0,
     kickImpulse: 0,
     choirSwell: 0,
     isPlaying: false,
@@ -40,10 +40,9 @@ export class AudioSourceManager {
   private readonly rawFrame: AudioFrame = createEmptyAudioFrame();
   private readonly frame: AudioFrame = createEmptyAudioFrame();
   private readonly prevSmooth = new Float32Array(AUDIO_BAND_COUNT);
-  private readonly prevSubBins = new Float32Array(SUB_BASS_BAND_COUNT);
   private smoothRms = 0;
-  private subShortAvg = 0;
-  private subFluxAvg = 0;
+  private rollingAvgLow = 0;
+  private prevLow = 0;
   private kickCooldownSec = 0;
   private smoothChoir = 0;
   private disposed = false;
@@ -84,9 +83,11 @@ export class AudioSourceManager {
     const steps = safeDt * 60;
 
     const release = clamp(Number.isFinite(releaseDamping) ? releaseDamping : 0.88, 0.01, 0.999);
-    const attackFactor = 1 - Math.pow(1 - ATTACK_LERP, steps);
+    const isExternal = this.provider?.kind === 'system-sync';
+    // Avoid double-smoothing external WASAPI FFT: Rust already applies fast-attack (0.20) / smooth-release (0.75)
+    const attackFactor = isExternal ? 1.0 : 1 - Math.pow(1 - ATTACK_LERP, steps);
     const releaseFactor = Math.pow(release, steps);
-    const rmsAttackFactor = 1 - Math.pow(1 - RMS_ATTACK_LERP, steps);
+    const rmsAttackFactor = 1 - Math.pow(1 - (isExternal ? 0.58 : RMS_ATTACK_LERP), steps);
     const gain = Number.isFinite(sensitivity) ? Math.max(sensitivity, 0) : 1;
 
     let hasData = false;
@@ -99,6 +100,7 @@ export class AudioSourceManager {
       raw.lowMidRms = 0;
       raw.energy = 0;
       raw.peak = 0;
+      raw.subBassLevel = 0;
     }
 
     const bins = frame.bins;
@@ -148,47 +150,38 @@ export class AudioSourceManager {
     const activePlaying = hasData && raw.isPlaying;
     this.kickCooldownSec = Math.max(0, this.kickCooldownSec - safeDt);
 
+    frame.subBassLevel = clamp(hasData ? raw.subBassLevel * gain : 0, 0, 2.0);
+
     if (activePlaying) {
-      // (a) 底鼓/定音鼓重击瞬态（30Hz ~ 105Hz）：正向瞬态通量 + 相对短时均值的超额峰值
-      let subSqAcc = 0;
-      let subFluxAcc = 0;
-      for (let i = 0; i < SUB_BASS_BAND_COUNT; i += 1) {
-        const cur = clamp(rawBins[i] * gain, 0, 2.0);
-        subSqAcc += cur * cur;
-        const delta = cur - this.prevSubBins[i];
-        if (delta > 0) {
-          subFluxAcc += delta;
-        }
-        this.prevSubBins[i] = cur;
-      }
-      const subBass = Math.sqrt(subSqAcc / SUB_BASS_BAND_COUNT);
-      const subFlux = subFluxAcc / SUB_BASS_BAND_COUNT;
-      const subExcess = Math.max(0, subBass - this.subShortAvg);
-      const onset = subFlux * 2.4 + subExcess * 1.45;
-      const threshold = Math.max(0.145, this.subFluxAvg * 2.45 + 0.085);
+      // (a) 严格双门限强鼓点检测（基于真实采样率计算的 30Hz ~ 105Hz 线性频段能量）
+      const currentLow = clamp(raw.subBassLevel * Math.min(gain, 1.5), 0, 2.0);
+      const lowDelta = currentLow - this.prevLow;
+      const ratio = currentLow / Math.max(this.rollingAvgLow, 0.08);
+      const excess = currentLow - this.rollingAvgLow;
 
-      const avgAlpha = 1 - Math.exp(-safeDt / 0.28);
-      const fluxAvgAlpha = 1 - Math.exp(-safeDt / 0.45);
-      this.subShortAvg += (subBass - this.subShortAvg) * avgAlpha;
-      this.subFluxAvg += (subFlux - this.subFluxAvg) * fluxAvgAlpha;
+      const passesFloor = currentLow > 0.48;
+      const passesRelative = ratio > 1.38 && excess > 0.14;
+      const passesSharpEdge = lowDelta > 0.055;
 
-      if (subBass > 0.34 && onset > threshold && this.kickCooldownSec <= 0) {
-        frame.kickImpulse = clamp(
-          (onset - threshold * 0.72) / Math.max(0.18, threshold * 1.15),
-          0.25,
-          1.0
-        );
+      if (
+        passesFloor &&
+        passesRelative &&
+        passesSharpEdge &&
+        this.kickCooldownSec <= 0
+      ) {
+        frame.kickImpulse = clamp((ratio - 1.38) * 1.15 + lowDelta * 2.2, 0.25, 1.0);
         this.kickCooldownSec = KICK_COOLDOWN_SEC;
       } else {
         frame.kickImpulse = 0;
       }
+
+      const avgAlpha = 1 - Math.exp(-safeDt / 0.42);
+      this.rollingAvgLow += (currentLow - this.rollingAvgLow) * avgAlpha;
+      this.prevLow = currentLow;
     } else {
       const idleDecay = Math.exp(-safeDt / 0.25);
-      this.subShortAvg *= idleDecay;
-      this.subFluxAvg *= idleDecay;
-      for (let i = 0; i < SUB_BASS_BAND_COUNT; i += 1) {
-        this.prevSubBins[i] *= idleDecay;
-      }
+      this.rollingAvgLow *= idleDecay;
+      this.prevLow *= idleDecay;
       frame.kickImpulse = 0;
     }
 

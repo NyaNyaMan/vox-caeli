@@ -4,6 +4,8 @@ uniform vec2 uStageHalf;
 uniform float uHeadRow;
 uniform float uRowFrac;
 uniform float uPeakScale;
+uniform float uHeightFloor;
+uniform float uHeightCeiling;
 uniform float uLayerVerticalGap;
 uniform float uDatumMode;
 uniform float uLowerWaveRatio;
@@ -15,6 +17,7 @@ uniform vec2 uBokehRange;
 
 varying vec2 vWorldXZ;
 varying float vViewDist;
+varying float vHeightNorm;
 varying float vXNorm;
 varying float vZNorm;
 varying float vBass;
@@ -75,6 +78,8 @@ void main() {
 
   vWorldXZ = position.xz;
   vViewDist = viewDist;
+  float relH = clamp((wf.r - uHeightFloor) / max(uHeightCeiling - uHeightFloor, 0.24), 0.0, 1.0);
+  vHeightNorm = pow(relH, 1.35);
   vXNorm = xNorm;
   vZNorm = zNorm;
   vBass = clamp(wf.g, 0.0, 1.4);

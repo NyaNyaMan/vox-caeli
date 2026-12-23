@@ -31,50 +31,64 @@ vec3 applySaturation(vec3 color, float sat) {
   return max(vec3(0.0), mix(vec3(lum), color, sat));
 }
 
-// 真实线性空间高饱和宝石原色（微提电光蓝/紫亮度，暗夜衬托下鲜明不发死）
-const vec3 COL_EMERALD = vec3(0.02, 1.0, 0.42);     // #00FF96
-const vec3 COL_AQUA = vec3(0.02, 0.86, 1.0);        // #00E5FF
-const vec3 COL_BLUE = vec3(0.08, 0.28, 1.0);        // vivid electric blue
-const vec3 COL_VIOLET = vec3(0.36, 0.14, 1.0);      // vivid electric violet
-const vec3 COL_MAGENTA = vec3(1.0, 0.08, 0.36);     // #FF3B7F
-const vec3 COL_AMBER = vec3(1.0, 0.36, 0.04);       // #FF8826
+// 4 阶高饱和明度分层极光色谱（实时联动全部 PRESETS 与 OPTIONS -> COLOR）
+// 0.00~0.28 深海午夜靛蓝/暗钴蓝（低亮高饱，副歌绝不洗白）
+// 0.28~0.58 浓郁暮光紫罗兰/电光深品红（中亮高饱，鲜明层次）
+// 0.58~0.88 纯粹极光冰青/翡翠青蓝（控制单通道不过曝，绝不泛白）
+// 0.88~1.00 仅最顶端 10% 浪尖：暖琥珀金 -> 锐利冷白星光
+vec3 sampleTieredThemeRamp(float h, float spectralShift) {
+  vec3 cValley = applySaturation(max(uValleyColor * 0.58, vec3(0.015, 0.04, 0.16)), 1.38);
 
-vec3 sampleJewelSpectrum(float t) {
-  float p = fract(t);
-  if (p < 0.28) return mix(COL_EMERALD, COL_AQUA, smoothstep(0.0, 0.28, p));
-  if (p < 0.52) return mix(COL_AQUA, COL_VIOLET, smoothstep(0.28, 0.52, p));
-  if (p < 0.78) return mix(COL_VIOLET, COL_MAGENTA, smoothstep(0.52, 0.78, p));
-  return mix(COL_MAGENTA, COL_AMBER, smoothstep(0.78, 1.0, p));
+  // Detect cool-monochrome vs warm-contrast themes from peak warmth (r - b)
+  float warmth = clamp((uPeakColor.r - uPeakColor.b) * 1.4, 0.0, 1.0);
+  vec3 violetWaist = mix(vec3(0.32, 0.08, 0.72), vec3(0.56, 0.06, 0.52), 0.35);
+  vec3 royalWaist = vec3(0.08, 0.22, 0.78);
+  vec3 cWaist = applySaturation(mix(royalWaist, violetWaist, mix(0.32, 0.92, warmth)), 1.32);
+
+  // Keep aurora shoulder strictly saturated cyan-teal (NO premature white blend)
+  vec3 cShoulder = applySaturation(mix(uSlopeColor, vec3(0.02, 0.78, 0.86), 0.22), 1.24) * 0.84;
+
+  // Peak amber-gold crown (only top 10%+) -> razor-sharp starlight tip
+  vec3 cCrown = applySaturation(mix(uPeakColor, vec3(1.0, 0.54, 0.12), 0.22 * warmth), 1.18);
+  vec3 cTipWhite = mix(cCrown, vec3(0.96, 0.98, 1.0), 0.58);
+
+  float hs = clamp(h + spectralShift, 0.0, 1.0);
+  if (hs < 0.28) {
+    return mix(cValley, cWaist, smoothstep(0.02, 0.28, hs));
+  }
+  if (hs < 0.58) {
+    return mix(cWaist, cShoulder, smoothstep(0.28, 0.58, hs));
+  }
+  if (hs < 0.88) {
+    return mix(cShoulder, cCrown, smoothstep(0.58, 0.88, hs));
+  }
+  return mix(cCrown, cTipWhite, smoothstep(0.88, 1.0, hs));
 }
 
-// 4 组不同步游走的音频驱动高饱和彩色光域
+// 主题关联的慢速游走光域（保持浓郁深邃色相，绝不洗成一片灰白）
 void evaluateColorPools(vec2 xz, out vec3 outColor, out float outStrength) {
   float t = uPoolTime;
   float flash = clamp(uBeatFlashGain, 0.0, 2.5);
 
-  vec2 c1 = vec2(-85.0 + sin(t * 0.23) * 76.0, -70.0 + cos(t * 0.17) * 72.0);
-  float r1 = 76.0 + uMidEnergy * 58.0;
-  float w1 = exp(-dot(xz - c1, xz - c1) / (r1 * r1)) * (0.52 + uMidEnergy * 1.15);
-  vec3 col1 = mix(COL_EMERALD, COL_AQUA, 0.28);
+  vec3 poolCyan = applySaturation(mix(uSlopeColor, vec3(0.0, 0.82, 0.88), 0.28), 1.25) * 0.78;
+  vec3 poolViolet = applySaturation(mix(uValleyColor * 1.35, vec3(0.36, 0.09, 0.82), 0.65), 1.32) * 0.82;
+  vec3 poolAmber = applySaturation(mix(uPeakColor, vec3(0.98, 0.28, 0.42), 0.28), 1.22) * 0.88;
 
-  vec2 c2 = vec2(82.0 + cos(t * 0.19) * 84.0, -88.0 + sin(t * 0.25) * 66.0);
-  float r2 = 72.0 + uBassPulse * 68.0 * min(flash, 1.6);
-  float w2 = exp(-dot(xz - c2, xz - c2) / (r2 * r2)) * (0.48 + uBassPulse * 1.35 * flash);
-  vec3 col2 = mix(COL_MAGENTA, COL_AMBER, clamp(uBassPulse * 0.65, 0.0, 0.8));
+  vec2 c1 = vec2(-92.0 + sin(t * 0.18) * 86.0, -70.0 + cos(t * 0.14) * 70.0);
+  float r1 = 82.0 + uMidEnergy * 48.0;
+  float w1 = exp(-dot(xz - c1, xz - c1) / (r1 * r1)) * (0.45 + uMidEnergy * 0.82);
 
-  vec2 c3 = vec2(sin(t * 0.14 + 2.1) * 105.0, -45.0 + cos(t * 0.21 + 1.2) * 82.0);
-  float r3 = 88.0 + (uMidEnergy + uBassPulse) * 32.0;
-  float w3 = exp(-dot(xz - c3, xz - c3) / (r3 * r3)) * (0.38 + (uMidEnergy * 0.4 + uHighSpark * 0.5));
-  vec3 col3 = mix(COL_VIOLET, COL_BLUE, 0.45);
+  vec2 c2 = vec2(88.0 + cos(t * 0.16) * 82.0, -90.0 + sin(t * 0.20) * 64.0);
+  float r2 = 76.0 + uBassPulse * 52.0 * min(flash, 1.4);
+  float w2 = exp(-dot(xz - c2, xz - c2) / (r2 * r2)) * (0.40 + uBassPulse * 0.90 * flash);
 
-  vec2 c4 = vec2(-22.0 + cos(t * 0.16 + 4.0) * 112.0, -125.0 + sin(t * 0.18 + 3.1) * 58.0);
-  float r4 = 68.0 + (uBassPulse * 0.65 + uHighSpark * 0.55) * 52.0;
-  float w4 = exp(-dot(xz - c4, xz - c4) / (r4 * r4)) * (0.42 + (uBassPulse * 0.65 + uHighSpark * 0.65) * flash);
-  vec3 col4 = mix(COL_AMBER, COL_MAGENTA, 0.35);
+  vec2 c3 = vec2(sin(t * 0.12 + 2.1) * 112.0, -48.0 + cos(t * 0.17 + 1.2) * 78.0);
+  float r3 = 96.0 + (uMidEnergy + uHighSpark) * 26.0;
+  float w3 = exp(-dot(xz - c3, xz - c3) / (r3 * r3)) * (0.42 + uHighSpark * 0.42);
 
-  float wSum = w1 + w2 + w3 + w4 + 0.0001;
-  outColor = (col1 * w1 + col2 * w2 + col3 * w3 + col4 * w4) / wSum;
-  outStrength = clamp(w1 + w2 + w3 + w4, 0.0, 1.6);
+  float wSum = w1 + w2 + w3 + 0.0001;
+  outColor = (poolCyan * w1 + poolAmber * w2 + poolViolet * w3) / wSum;
+  outStrength = clamp(w1 + w2 + w3, 0.0, 1.25);
 }
 
 void main() {
@@ -87,62 +101,63 @@ void main() {
   float mask = 1.0 - smoothstep(1.0 - edge, 1.0, r);
   float core = exp(-r * r * mix(6.0, 1.6, vBokeh));
 
-  // 1) 全宽三色域宝石光谱底色（左翡翠绿 → 中深海蓝/电光紫 → 右洋红/琥珀）
-  float wideSpan = clamp(vXNorm * 0.92 + sin(uColorFlowPhase * 0.45) * 0.08, 0.0, 1.0);
-  vec3 zoneBase;
-  if (wideSpan < 0.46) {
-    zoneBase = mix(COL_EMERALD, mix(COL_BLUE, COL_VIOLET, 0.52), smoothstep(0.08, 0.46, wideSpan));
-  } else {
-    zoneBase = mix(
-      mix(COL_BLUE, COL_VIOLET, 0.52),
-      mix(COL_MAGENTA, COL_AMBER, smoothstep(0.68, 0.96, wideSpan)),
-      smoothstep(0.46, 0.78, wideSpan)
-    );
-  }
+  // 1) 波谷锚定 + pow(1.45) 拉伸后的 4 阶色带 + 显著的频谱轴色温偏移
+  // 低频偏沉稳蓝紫、中频紫青交织、高频极光青带微金尖峰
+  float hNorm = clamp(vHeightNorm, 0.0, 1.0);
+  float spectralTemp = (vXNorm - 0.5) * 0.30 + (vMidHigh - vBass) * 0.16;
+  vec3 rampCol = sampleTieredThemeRamp(hNorm, spectralTemp);
 
-  // 2) 游走彩色光域
+  // 2) 缓慢流动且肉眼清晰的 2D 空间极光色流（Spatial Aurora Drift）
+  float driftA = sin(vWorldXZ.x * 0.015 + uPoolTime * 0.24) * cos(vWorldXZ.y * 0.019 - uPoolTime * 0.18);
+  float driftB = sin((vWorldXZ.x * 0.85 - vWorldXZ.y * 0.72) * 0.012 + uColorFlowPhase * 0.62);
+  float auroraWave = clamp(0.5 + 0.36 * driftA + 0.26 * driftB, 0.0, 1.0);
+  float warmth = clamp((uPeakColor.r - uPeakColor.b) * 1.4, 0.0, 1.0);
+  vec3 driftLow = applySaturation(mix(uValleyColor * 0.92, vec3(0.32, 0.08, 0.76), mix(0.28, 0.72, warmth)), 1.32);
+  vec3 driftMid = applySaturation(mix(uSlopeColor * 0.82, vec3(0.02, 0.76, 0.88), 0.26), 1.24);
+  vec3 driftCol = mix(driftLow, driftMid, smoothstep(0.18, 0.84, auroraWave));
+
+  // 3) 游走光域与逐排滚动脉冲色带
   vec3 poolCol;
   float poolStr;
   evaluateColorPools(vWorldXZ, poolCol, poolStr);
   poolStr *= clamp(uPoolIntensity, 0.0, 2.2);
 
-  // 3) 逐排滚动 RGB 色浪
-  vec3 rowHueCol = sampleJewelSpectrum(vRowHue + uColorFlowPhase * 0.02);
-  vec3 beatBandCol = mix(
-    mix(COL_MAGENTA, COL_AMBER, clamp(vBass * 0.65, 0.0, 0.8)),
-    mix(COL_EMERALD, COL_AQUA, 0.35),
+  vec3 pulseTint = mix(
+    applySaturation(mix(uPeakColor, vec3(0.92, 0.20, 0.52), 0.28), 1.22),
+    applySaturation(mix(uSlopeColor, vec3(0.06, 0.86, 0.96), 0.25), 1.22),
     clamp(vMidHigh / max(vBass + vMidHigh, 0.001), 0.0, 1.0)
   );
-  vec3 waveBandCol = mix(rowHueCol, beatBandCol, 0.58);
   float waveBandStr =
-    clamp((vBass * 0.75 + vMidHigh * 0.92) * clamp(uBeatFlashGain, 0.0, 2.5) * 0.62, 0.0, 1.4) *
+    clamp((vBass * 0.55 + vMidHigh * 0.72) * clamp(uBeatFlashGain, 0.0, 2.5) * 0.48, 0.0, 1.1) *
     clamp(uWaveColorPulse, 0.0, 2.2) *
     clamp(uMusicColorReact, 0.0, 2.0);
 
-  // 直接给粒子本体赋高饱和宝石色（彻底拒绝惨白工程点！）
-  vec3 gemCol = mix(zoneBase, poolCol, clamp(poolStr * 0.48, 0.0, 0.72));
-  gemCol = mix(gemCol, waveBandCol, clamp(waveBandStr * 0.65, 0.0, 0.82));
-  gemCol = applySaturation(gemCol, max(0.8, uRgbSaturation));
+  // 多层融合：以 4 阶色带为绝对骨架，保留鲜明波谷/波腰/波肩/峰顶反差
+  vec3 gemCol = mix(rampCol, driftCol, 0.26 * (1.0 - smoothstep(0.75, 1.0, hNorm)));
+  gemCol = mix(gemCol, poolCol, clamp(poolStr * 0.26, 0.0, 0.46));
+  gemCol = mix(gemCol, pulseTint, clamp(waveBandStr * 0.34, 0.0, 0.48));
+  gemCol = applySaturation(gemCol, clamp(uRgbSaturation * 1.08, 0.85, 1.95));
 
-  float crest = smoothstep(0.08, 0.78, vHeightNorm);
+  // 严格明度分层：波谷压深保底、波腰显色不泛灰、仅浪尖绽放高光
   float valleyFloor = mix(0.32, 0.14, clamp(uValleyDimming, 0.0, 1.0));
-  vec3 valleyGem = gemCol * valleyFloor;
-  vec3 bodyCol = mix(valleyGem, gemCol, clamp(crest * 0.90 + poolStr * 0.38 + waveBandStr * 0.72, 0.0, 1.0));
+  float lumLift = smoothstep(0.05, 0.92, hNorm);
+  vec3 bodyCol = mix(gemCol * valleyFloor, gemCol, clamp(lumLift * 0.94 + waveBandStr * 0.26, 0.0, 1.0));
 
-  // 中心高亮提纯严格限制 ≤ 18%，保持宝石彩色本色绝不洗白
-  vec3 orbColor = mix(bodyCol, bodyCol * 1.20 + vec3(0.03), core * 0.18 * (1.0 - vBokeh * 0.85));
+  // 仅最顶部 12% 浪尖允许微量星尘冷白 core 提纯
+  float peakMask = smoothstep(0.84, 1.0, hNorm);
+  vec3 orbColor = mix(bodyCol, bodyCol * 1.18 + vec3(0.04), core * 0.22 * peakMask * (1.0 - vBokeh * 0.85));
 
-  // 针对 AdditiveBlending 标定的有色 HDR 亮度甜点区，让彩色宝石在极暗夜空中熠熠生辉
-  float intensity = mix(
-    0.46,
-    1.24,
-    clamp(crest * 0.66 + poolStr * 0.28 + waveBandStr * 0.56, 0.0, 1.0)
-  );
+  // 远景密集重叠区密度亮度补偿（防 AdditiveBlending 远山叠成一片惨白青！）
+  float densityComp = mix(1.0, 0.54, smoothstep(52.0, 190.0, vViewDist));
+  float baseIntensity = mix(0.28, 0.98, clamp(pow(hNorm, 0.9) * 0.82 + waveBandStr * 0.24, 0.0, 1.0));
   float bloomKiss =
-    smoothstep(0.44, 0.96, crest + waveBandStr * 0.45) * max(0.0, uBloomThreshold * 1.55 - 1.08);
-  vec3 hdrCol = orbColor * (intensity + bloomKiss);
+    smoothstep(0.82, 1.0, hNorm + waveBandStr * 0.12) * max(0.0, uBloomThreshold * 1.45 - 0.88);
+  vec3 hdrCol = orbColor * (baseIntensity + bloomKiss) * densityComp;
 
-  // 保留近景波浪直至贴近镜头下方，仅在最远翼做柔和消融（修复反向 smoothstep 与 pow(0,2) UB）
+  // 色度保护软压顶（Color Soft-Knee）：杜绝单点通道过曝导致中段去饱和发白
+  hdrCol = hdrCol / (vec3(1.0) + hdrCol * 0.34);
+
+  // 保留近景波浪直至贴近镜头下方，仅在最远翼做柔和消融
   float xFade = smoothstep(0.0, 0.16, vXNorm) * (1.0 - smoothstep(0.84, 1.0, vXNorm));
   float backFade = 1.0 - smoothstep(0.84, 1.0, vZNorm);
   float radialFade = 1.0 - smoothstep(
@@ -155,7 +170,6 @@ void main() {
   float fogDist = max(0.0, vViewDist - uFogStart);
   float fogTerm = fogDist * uFogDensity;
   float fogFactor = exp(-(fogTerm * fogTerm));
-  // 前景散景光斑柔和透明衰减，避免叠加过曝成一片白
   float bokehAlpha = mix(0.92, 0.26, vBokeh * 0.88);
   float alpha = mask * fogFactor * bokehAlpha * edgeFade;
 

@@ -21,6 +21,7 @@ export interface GamepadActionHandlers {
   onCycleLoop: () => void;
   onToggleShuffle: () => void;
   onTrackStep: (dir: 1 | -1) => void;
+  onHorizontalStep?: (dir: 1 | -1) => void;
   onAnalogSeek: (deltaSec: number) => void;
   onCycleCameraMode: (dir: 1 | -1) => void;
   onOpenOptions: () => void;
@@ -321,6 +322,8 @@ export class GamepadManager {
     if (pressRb) this.handlers.onCycleCameraMode(1);
     if (fireUp) this.handlers.onTrackStep(-1);
     if (fireDown) this.handlers.onTrackStep(1);
+    if (fireLeft) this.handlers.onHorizontalStep?.(-1);
+    if (fireRight) this.handlers.onHorizontalStep?.(1);
 
     // Analog LT (6) / RT (7) smooth seek with variable pressure speed
     const ltVal = this.buttonValue(pad, 6);

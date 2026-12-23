@@ -1,6 +1,6 @@
 [package]
 name = "vox-caeli"
-version = "0.1.0"
+version = "1.0.0"
 description = "VOX CAELI — Minimalist 3D Audio Visualizer & Music Player"
 authors = ["VOX CAELI"]
 edition = "2021"
@@ -23,3 +23,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lofty = "0.22"
 walkdir = "2"
+realfft = "3"
+base64 = "0.23"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_Media_Audio",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_Multimedia",
+  "Win32_Security",
+  "Win32_System_Variant",
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Control",
+  "Storage_Streams",
+] }
