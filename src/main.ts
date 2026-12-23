@@ -8,13 +8,16 @@ import { AudioSourceManager } from './audio/AudioSourceManager';
 import { BrowserLocalAudioProvider } from './audio/BrowserLocalAudioProvider';
 import { SystemAudioProvider } from './audio/SystemAudioProvider';
 import {
+  checkForUpdates,
   fetchSyncedLyrics,
+  getAppVersion,
   getFullscreenState,
   getSmtcState,
   isTauriRuntime,
   listAudioProcesses,
   loadDesktopState,
   notifyFrontendReady,
+  openReleaseUrl,
   pickAudioFilesDialog,
   pickAudioFolderDialog,
   saveDesktopLibrary,
@@ -110,6 +113,8 @@ async function bootstrap(): Promise<void> {
       void syncFullscreen(fullscreen);
     },
     onRefreshAudioProcesses: inTauri ? refreshProcesses : undefined,
+    onCheckForUpdates: checkForUpdates,
+    onOpenReleaseUrl: openReleaseUrl,
     onSelectLyricCandidate: (candidateId) => {
       if (!lastSmtcMeta || !lastSmtcMeta.title.trim()) return;
       const meta = lastSmtcMeta;
@@ -508,6 +513,10 @@ async function bootstrap(): Promise<void> {
   let unlistenDragDrop: (() => void) | null = null;
   let unlistenSmtc: (() => void) | null = null;
   if (inTauri) {
+    // Strictly local IPC read (package_info().version) — zero network request on startup
+    void getAppVersion().then((ver) => {
+      optionsMenu.setAppVersion(ver);
+    });
     unlistenSmtc = await subscribeSmtcState(handleSmtcUpdate);
     void getSmtcState().then((initialSmtc) => {
       if (initialSmtc) {

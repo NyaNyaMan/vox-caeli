@@ -3,6 +3,7 @@ mod library;
 mod lyrics;
 mod smtc;
 mod storage;
+mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ use storage::{
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use updater::UpdateCheckResult;
 
 struct RuntimeState {
     window_state: Mutex<WindowState>,
@@ -211,6 +213,21 @@ fn smtc_prev_track(state: State<'_, RuntimeState>) -> Result<bool, String> {
 #[tauri::command]
 fn smtc_seek(position_ms: u64, state: State<'_, RuntimeState>) -> Result<bool, String> {
     state.smtc.seek(position_ms)
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    updater::current_app_version(&app)
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> UpdateCheckResult {
+    updater::check_for_updates(&app).await
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    updater::open_release_url(&url)
 }
 
 #[tauri::command]
@@ -433,6 +450,9 @@ pub fn run() {
             smtc_next_track,
             smtc_prev_track,
             smtc_seek,
+            get_app_version,
+            check_for_updates,
+            open_release_url,
             fetch_synced_lyrics,
             load_app_state,
             save_tuning_state,

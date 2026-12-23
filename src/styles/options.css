@@ -717,6 +717,11 @@
   color: rgba(242, 247, 255, 0.88);
 }
 
+.sw-ac-action-tag.is-status {
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
 .sw-opt-row.is-selected .sw-ac-action-tag.is-danger {
   color: #071324;
 }

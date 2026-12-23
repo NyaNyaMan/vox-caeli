@@ -82,6 +82,16 @@ export interface LyricsPayload {
   matchedArtists: string[];
 }
 
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  status: 'up-to-date' | 'update-available' | 'no-release' | 'error';
+}
+
+const OFFICIAL_REPO_URL = 'https://github.com/NyaNyaMan/vox-caeli';
+
 const AUDIO_EXTENSIONS = ['mp3', 'flac', 'wav', 'm4a', 'aac', 'ogg'];
 
 export function isTauriRuntime(): boolean {
@@ -214,6 +224,75 @@ export async function smtcSeek(positionMs: number): Promise<boolean> {
     return await invoke<boolean>('smtc_seek', {
       positionMs: Math.max(0, Math.round(positionMs)),
     });
+  } catch {
+    return false;
+  }
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return '1.0.0';
+  try {
+    const ver = await invoke<string>('get_app_version');
+    return typeof ver === 'string' && ver.trim().length > 0 ? ver.trim() : '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  const fallback: UpdateCheckResult = {
+    currentVersion: '1.0.0',
+    latestVersion: null,
+    hasUpdate: false,
+    releaseUrl: `${OFFICIAL_REPO_URL}/releases/latest`,
+    status: 'error',
+  };
+  if (!isTauriRuntime()) return fallback;
+  try {
+    const res = await invoke<UpdateCheckResult>('check_for_updates');
+    if (!res || typeof res !== 'object') return fallback;
+    return {
+      currentVersion:
+        typeof res.currentVersion === 'string' && res.currentVersion.trim()
+          ? res.currentVersion.trim()
+          : '1.0.0',
+      latestVersion:
+        typeof res.latestVersion === 'string' && res.latestVersion.trim()
+          ? res.latestVersion.trim()
+          : null,
+      hasUpdate: Boolean(res.hasUpdate),
+      releaseUrl:
+        typeof res.releaseUrl === 'string' && res.releaseUrl.trim()
+          ? res.releaseUrl.trim()
+          : `${OFFICIAL_REPO_URL}/releases/latest`,
+      status:
+        res.status === 'up-to-date' ||
+        res.status === 'update-available' ||
+        res.status === 'no-release' ||
+        res.status === 'error'
+          ? res.status
+          : 'error',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function openReleaseUrl(url: string): Promise<boolean> {
+  const clean = url.trim();
+  const allowed = clean === OFFICIAL_REPO_URL || clean.startsWith(`${OFFICIAL_REPO_URL}/`);
+  if (!allowed) return false;
+  if (!isTauriRuntime()) {
+    try {
+      window.open(clean, '_blank', 'noopener,noreferrer');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    await invoke('open_release_url', { url: clean });
+    return true;
   } catch {
     return false;
   }

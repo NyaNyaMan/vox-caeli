@@ -14,6 +14,7 @@ import {
   isTauriRuntime,
   type AudioProcessInfo,
   type LyricsCandidate,
+  type UpdateCheckResult,
 } from '../desktop/tauriBridge';
 import type {
   AudioInputSource,
@@ -37,6 +38,8 @@ export interface OptionsMenuOptions {
   onRefreshAudioProcesses?: () => Promise<AudioProcessInfo[]>;
   onSelectLyricCandidate?: (candidateId: number) => void;
   onRefreshLyrics?: () => void;
+  onCheckForUpdates?: () => Promise<UpdateCheckResult>;
+  onOpenReleaseUrl?: (url: string) => Promise<boolean>;
   initialFullscreen?: boolean;
   initialVisible?: boolean;
 }
@@ -115,6 +118,9 @@ type RowDef =
       label: string;
       desc: string;
       tag: string;
+      getTag?: () => string;
+      getDesc?: () => string;
+      compactTag?: boolean;
       danger?: boolean;
       run: () => void;
     }
@@ -277,12 +283,18 @@ export class OptionsMenu {
   private readonly onRefreshAudioProcesses?: () => Promise<AudioProcessInfo[]>;
   private readonly onSelectLyricCandidate?: (candidateId: number) => void;
   private readonly onRefreshLyrics?: () => void;
+  private readonly onCheckForUpdates?: () => Promise<UpdateCheckResult>;
+  private readonly onOpenReleaseUrl?: (url: string) => Promise<boolean>;
   private readonly params: VisualTuningParams;
   private presetName: string;
   private isFullscreen = false;
   private audioProcesses: AudioProcessInfo[] = [];
   private lyricCandidates: LyricsCandidate[] = [];
   private selectedLyricCandidateId: number | null = null;
+  private appVersion = '1.0.0';
+  private updateStatus: 'idle' | 'checking' | 'up-to-date' | 'update-available' | 'error' = 'idle';
+  private latestVersion: string | null = null;
+  private releaseUrl: string | null = null;
 
   private readonly root: HTMLDivElement;
   private readonly tabButtons = new Map<TabId, HTMLButtonElement>();
@@ -344,6 +356,8 @@ export class OptionsMenu {
     this.onRefreshAudioProcesses = options.onRefreshAudioProcesses;
     this.onSelectLyricCandidate = options.onSelectLyricCandidate;
     this.onRefreshLyrics = options.onRefreshLyrics;
+    this.onCheckForUpdates = options.onCheckForUpdates;
+    this.onOpenReleaseUrl = options.onOpenReleaseUrl;
     this.isFullscreen = Boolean(options.initialFullscreen);
     if (options.onChange) {
       this.changeListeners.push(options.onChange);
@@ -1367,6 +1381,43 @@ export class OptionsMenu {
             decimals: 0,
             unit: ' ms',
           },
+          { kind: 'group', title: '版本与更新' },
+          {
+            kind: 'action',
+            label: '检查更新',
+            desc: '仅在手动触发时联网检测 GitHub Releases，启动零后台请求。',
+            tag: `检查更新  v${this.appVersion}`,
+            compactTag: true,
+            getTag: () => {
+              switch (this.updateStatus) {
+                case 'checking':
+                  return '检测中...';
+                case 'up-to-date':
+                  return `已是最新版本 (v${this.appVersion})`;
+                case 'update-available':
+                  return `发现新版本 v${this.latestVersion} · 点击前往下载`;
+                case 'error':
+                  return '检测失败，请检查网络或重试';
+                default:
+                  return `检查更新  v${this.appVersion}`;
+              }
+            },
+            getDesc: () => {
+              switch (this.updateStatus) {
+                case 'checking':
+                  return '正在向 GitHub Releases 发送轻量重定向检测...';
+                case 'up-to-date':
+                  return `当前版本 v${this.appVersion} 已是最新正式版本，再次确认可重新检测。`;
+                case 'update-available':
+                  return `检测到新版本 v${this.latestVersion}，按确认键或点击唤起浏览器前往下载页面。`;
+                case 'error':
+                  return '未能连接更新服务器（可能离线或超时），不影响本地播放，按确认键可重试。';
+                default:
+                  return `当前版本 v${this.appVersion}；仅在手动触发时检测 GitHub Releases，零后台请求。`;
+              }
+            },
+            run: () => this.triggerUpdateAction(),
+          },
         ];
     }
   }
@@ -1586,8 +1637,17 @@ export class OptionsMenu {
         refresh();
       } else if (row.kind === 'action') {
         const tagEl = document.createElement('span');
-        tagEl.className = row.danger ? 'sw-ac-action-tag is-danger' : 'sw-ac-action-tag';
-        tagEl.textContent = row.tag;
+        tagEl.className = [
+          'sw-ac-action-tag',
+          row.danger ? 'is-danger' : '',
+          row.compactTag ? 'is-status' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        refresh = () => {
+          tagEl.textContent = row.getTag ? row.getTag() : row.tag;
+        };
+        refresh();
         ctrlEl.appendChild(tagEl);
 
         rowEl.addEventListener('click', () => {
@@ -1649,7 +1709,8 @@ export class OptionsMenu {
     const rowIdx = this.interactiveIndices[this.selectedIndex];
     const row = rowIdx !== undefined ? this.currentRows[rowIdx] : undefined;
     if (row && row.kind !== 'group') {
-      this.descBarEl.textContent = row.desc;
+      this.descBarEl.textContent =
+        row.kind === 'action' && row.getDesc ? row.getDesc() : row.desc;
     } else {
       this.descBarEl.textContent = '';
     }
@@ -1940,6 +2001,76 @@ export class OptionsMenu {
     this.selectedIndex = 0;
     this.uiSound.playTab();
     this.renderActiveTab();
+  }
+
+  private refreshDynamicRows(): void {
+    this.rowRefreshers.forEach((fn) => fn());
+    if (this.openColorKey === null) {
+      const rowIdx = this.interactiveIndices[this.selectedIndex];
+      const row = rowIdx !== undefined ? this.currentRows[rowIdx] : undefined;
+      if (row && row.kind !== 'group') {
+        this.descBarEl.textContent =
+          row.kind === 'action' && row.getDesc ? row.getDesc() : row.desc;
+      }
+    }
+  }
+
+  setAppVersion(version: string): void {
+    const clean = version.trim();
+    if (!clean) return;
+    this.appVersion = clean;
+    if (this.visible && this.activeTab === 'SYSTEM') {
+      this.refreshDynamicRows();
+    }
+  }
+
+  private triggerUpdateAction(): void {
+    if (this.updateStatus === 'checking') {
+      return;
+    }
+    if (this.updateStatus === 'update-available' && this.releaseUrl) {
+      void this.onOpenReleaseUrl?.(this.releaseUrl);
+      return;
+    }
+    if (!this.onCheckForUpdates) {
+      return;
+    }
+    this.updateStatus = 'checking';
+    this.refreshDynamicRows();
+
+    void this.onCheckForUpdates().then(
+      (res) => {
+        if (this.disposed) return;
+        if (res.currentVersion && res.currentVersion.trim()) {
+          this.appVersion = res.currentVersion.trim();
+        }
+        if (res.status === 'update-available' && res.hasUpdate && res.latestVersion) {
+          this.updateStatus = 'update-available';
+          this.latestVersion = res.latestVersion;
+          this.releaseUrl = res.releaseUrl;
+        } else if (res.status === 'up-to-date' || res.status === 'no-release') {
+          this.updateStatus = 'up-to-date';
+          this.latestVersion = res.latestVersion;
+          this.releaseUrl = res.releaseUrl;
+        } else {
+          this.updateStatus = 'error';
+          this.latestVersion = null;
+          this.releaseUrl = null;
+        }
+        if (this.visible && this.activeTab === 'SYSTEM') {
+          this.refreshDynamicRows();
+        }
+      },
+      () => {
+        if (this.disposed) return;
+        this.updateStatus = 'error';
+        this.latestVersion = null;
+        this.releaseUrl = null;
+        if (this.visible && this.activeTab === 'SYSTEM') {
+          this.refreshDynamicRows();
+        }
+      }
+    );
   }
 
   setLyricCandidates(candidates: LyricsCandidate[], selectedId: number | null): void {
