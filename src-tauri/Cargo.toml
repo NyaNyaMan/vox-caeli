@@ -1,6 +1,6 @@
 [package]
 name = "vox-caeli"
-version = "1.0.1"
+version = "1.0.2"
 description = "VOX CAELI — Minimalist 3D Audio Visualizer & Music Player"
 authors = ["VOX CAELI"]
 edition = "2021"

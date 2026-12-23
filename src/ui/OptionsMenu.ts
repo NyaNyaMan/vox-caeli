@@ -291,7 +291,7 @@ export class OptionsMenu {
   private audioProcesses: AudioProcessInfo[] = [];
   private lyricCandidates: LyricsCandidate[] = [];
   private selectedLyricCandidateId: number | null = null;
-  private appVersion = '1.0.1';
+  private appVersion = '1.0.2';
   private updateStatus: 'idle' | 'checking' | 'up-to-date' | 'update-available' | 'error' = 'idle';
   private latestVersion: string | null = null;
   private releaseUrl: string | null = null;

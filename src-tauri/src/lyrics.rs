@@ -1288,7 +1288,7 @@ pub async fn fetch_synced_lyrics(
     let Ok(client) = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
-        .user_agent("VOX-CAELI/1.0.1")
+        .user_agent("VOX-CAELI/1.0.2")
         .build()
     else {
         return LyricsPayload::empty();
